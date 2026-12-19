@@ -1,0 +1,1907 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>AAC Staff Portal</title>
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.80.0/dist/umd/supabase.js" integrity="sha384-i0m00Vn1ERlKXxNWSa87g6OUB7eLxpmsQoNF68IHuQVtfJTebIca7XhFsYt9h/gN" crossorigin="anonymous"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.3.2/papaparse.min.js" integrity="sha384-6kRQDsV2kVYRSENnw7WnekWKCx8/Lmv7rFKpDuR2AoIbjlBShlYcs3x0QlE3kuRh" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js" integrity="sha384-vtjasyidUo0kW94K5MXDXntzOJpQgBKXmE7e2Ga4LG0skTTLeBi97eFAXsqewJjw" crossorigin="anonymous"></script>
+    <script src="auth-config.js"></script>
+
+        <link rel="stylesheet" href="css/styles.css?v=2026-12-19">
+</head>
+<body>
+
+<div class="container">
+    <h2 id="title">AAC Staff Portal</h2>
+    <div id="msg" class="message hidden"></div>
+
+    <!-- ── LOGIN ── -->
+    <div id="login-section">
+        <input type="email" id="email" placeholder="Email">
+        <div class="password-wrapper">
+            <input type="password" id="password" placeholder="Password">
+            <span class="toggle-password" onclick="togglePasswordVisibility('password')">👁️</span>
+        </div>
+        <button onclick="signIn()">Sign In</button>
+        <button class="secondary-btn" onclick="showView('reset-section')">Forgot Password?</button>
+    </div>
+
+    <!-- ── FORGOT PASSWORD ── -->
+    <div id="reset-section" class="hidden">
+        <p style="text-align:center;">Enter email for reset link.</p>
+        <input type="email" id="reset-email" placeholder="Email Address">
+        <button onclick="sendResetEmail()">Send Reset Link</button>
+        <button class="secondary-btn" onclick="showView('login-section')">Back to Login</button>
+    </div>
+
+    <!-- ── PASSWORD UPDATE (recovery flow) ── -->
+    <div id="password-update-section" class="hidden">
+        <h3 style="text-align:center;">Set New Password</h3>
+        <p style="text-align:center; font-size:0.9rem; color:var(--grey);">Please enter a new password for your account.</p>
+        <input type="password" id="new-password" placeholder="New Password (min 6 chars)" maxlength="72">
+        <button onclick="updatePassword()">Update &amp; Log In</button>
+    </div>
+
+    <!-- ── MAIN APP ── -->
+    <div id="main-app" class="hidden">
+
+        <!-- Tab navigation -->
+        <!-- Sync status bar -->
+        <div id="sync-status-bar" style="margin-bottom:12px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:10px 14px;font-size:0.82rem;color:#475569;">
+            <div style="font-size:0.75rem;font-weight:600;text-transform:uppercase;letter-spacing:0.5px;color:#94a3b8;margin-bottom:6px;">Last Data Sync</div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <div>👥 <strong>Members:</strong> <span id="sync-members-date" style="color:#1c1c1c;">Loading...</span></div>
+                <div style="color:#cbd5e1;">·</div>
+                <div>🏃 <strong>Latest Activity:</strong> <span id="sync-activities-date" style="color:#1c1c1c;">Loading...</span></div>
+            </div>
+        </div>
+
+        <div id="nav-tabs" class="tab-nav">
+            <button id="search-tab-btn"   class="active"  onclick="switchTab('search-section')">🔍 Search</button>
+            <button id="register-tab-btn" class="hidden"  onclick="switchTab('register-section')">📝 Registration</button>
+            <button id="events-tab-btn"   class="hidden"  onclick="switchTab('events-section')">🎉 Events</button>
+            <button id="activity-tab-btn" class="hidden"  onclick="switchTab('activity-section')">📊 Reports</button>
+            <button id="admin-tab-btn"    class="hidden"  onclick="switchTab('etl-section')">⚙️ Members</button>
+            <button id="etl-tab-btn"      class="hidden"  onclick="switchTab('activities-etl-section')">📥 Activities</button>
+        </div>
+
+        <!-- ── TAB: Member Search ── -->
+        <div id="search-section">
+            <h3>Member Search</h3>
+            <input type="text" id="search-input" placeholder="Enter Name, NRIC or Phone#" onkeyup="handleKeyPress(event)" maxlength="100">
+            <button onclick="handleSearch()">Search</button>
+            <div id="search-results" style="margin-top:20px;"></div>
+        </div>
+
+        <!-- ── TAB: Activity Reports ── -->
+        <div id="activity-section" class="hidden">
+            <h3>Activity Reports</h3>
+
+            <!-- Sub-tab nav -->
+            <div style="display:flex;gap:6px;margin-bottom:18px;flex-wrap:wrap;">
+                <button id="sub-reports-btn" onclick="switchReportsSubTab('sub-reports')"
+                    style="flex:1;padding:9px 6px;font-size:0.8rem;background:#f59e0b;color:white;border:none;border-radius:8px;cursor:pointer;font-weight:bold;min-width:80px;">
+                    📋 Activity Reports
+                </button>
+                <button id="sub-attendance-btn" onclick="switchReportsSubTab('sub-attendance')"
+                    style="flex:1;padding:9px 6px;font-size:0.8rem;background:#e2e8f0;color:#475569;border:none;border-radius:8px;cursor:pointer;font-weight:bold;min-width:80px;">
+                    👥 Attendance
+                </button>
+                <button id="sub-inactive-btn" onclick="switchReportsSubTab('sub-inactive')"
+                    style="flex:1;padding:9px 6px;font-size:0.8rem;background:#e2e8f0;color:#475569;border:none;border-radius:8px;cursor:pointer;font-weight:bold;min-width:80px;">
+                    💤 Inactive
+                </button>
+            </div>
+
+            <!-- ── Sub-tab: Activity Reports ── -->
+            <div id="sub-reports">
+                <div id="data-coverage" class="data-badge">Select a report and date range</div>
+
+                <label>Report Type</label>
+                <select id="report-select">
+                    <option value="" disabled selected>-- Choose a report --</option>
+                </select>
+
+                <div class="month-row">
+                    <div>
+                        <label>Start Month</label>
+                        <input type="month" id="start-month">
+                    </div>
+                    <div>
+                        <label>End Month</label>
+                        <input type="month" id="end-month">
+                    </div>
+                </div>
+
+                <button id="run-btn" onclick="runReport()">Execute Query</button>
+
+                <div id="result-container" class="hidden">
+                    <div id="result-box" class="result-box"></div>
+                    <button id="export-btn" class="hidden" onclick="exportReportToCSV()" style="background:#475569;margin-top:10px;font-size:0.9rem;padding:12px;width:100%;">⬇️ Export as CSV</button>
+                </div>
+            </div>
+
+            <!-- ── Sub-tab: Attendance Report ── -->
+            <div id="sub-attendance" class="hidden">
+                <label>Activity</label>
+                <select id="attendance-activity-select">
+                    <option value="" disabled selected>-- Loading activities... --</option>
+                </select>
+
+                <div class="month-row">
+                    <div>
+                        <label>Start Month</label>
+                        <input type="month" id="attendance-start-month">
+                    </div>
+                    <div>
+                        <label>End Month</label>
+                        <input type="month" id="attendance-end-month">
+                    </div>
+                </div>
+
+                <div style="display:flex;align-items:center;gap:10px;margin-bottom:14px;">
+                    <input type="checkbox" id="attendance-boundary-toggle" style="width:auto;margin:0;cursor:pointer;">
+                    <label for="attendance-boundary-toggle" style="margin:0;text-transform:none;letter-spacing:0;font-size:0.95rem;cursor:pointer;">In-boundary members only</label>
+                </div>
+
+                <button id="attendance-run-btn" onclick="runAttendanceReport()">Run Attendance Report</button>
+
+                <div id="attendance-result-container" class="hidden">
+                    <button id="attendance-export-btn" class="hidden" onclick="exportAttendanceCSV()" style="background:#475569;margin-top:10px;font-size:0.9rem;padding:12px;width:100%;">⬇️ Export as CSV</button>
+                    <div id="attendance-result-box" class="result-box" style="margin-top:10px;"></div>
+                </div>
+            </div>
+
+            <!-- ── Sub-tab: Inactive Members ── -->
+            <div id="sub-inactive" class="hidden">
+
+                <!-- Period selector -->
+                <label>Inactive Period</label>
+                <select id="inactive-mode-select" onchange="toggleInactiveMode()">
+                    <option value="fy">Since start of current FY</option>
+                    <option value="months">Enter number of months</option>
+                </select>
+
+                <!-- FY info label -->
+                <div id="fy-label" style="font-size:0.85rem;color:#6366f1;font-weight:600;margin:-8px 0 14px;"></div>
+
+                <!-- Month input (hidden by default) -->
+                <div id="inactive-months-row" class="hidden" style="display:flex;gap:10px;align-items:center;margin-bottom:14px;">
+                    <input type="number" id="inactive-months-input" min="1" max="120" placeholder="e.g. 3"
+                        style="width:110px;padding:12px;border:1px solid #ddd;border-radius:8px;font-size:16px;flex-shrink:0;">
+                    <span style="color:#64748b;font-size:0.9rem;">months or more without activity</span>
+                </div>
+
+                <div style="display:flex;align-items:center;gap:10px;margin-bottom:14px;">
+                    <input type="checkbox" id="inactive-boundary-toggle" style="width:auto;margin:0;cursor:pointer;">
+                    <label for="inactive-boundary-toggle" style="margin:0;text-transform:none;letter-spacing:0;font-size:0.95rem;cursor:pointer;">In-boundary members only</label>
+                </div>
+
+                <button id="inactive-run-btn" onclick="runInactiveReport()">Run Inactive Report</button>
+
+                <div id="inactive-result-container" class="hidden">
+                    <button id="inactive-export-btn" class="hidden" onclick="exportInactiveCSV()" style="background:#475569;margin-top:10px;font-size:0.9rem;padding:12px;width:100%;">⬇️ Export as CSV</button>
+                    <div id="inactive-result-box" class="result-box" style="margin-top:10px;"></div>
+                </div>
+            </div>
+
+        </div>
+
+        <!-- ── TAB: Admin / ETL ── -->
+        <div id="etl-section" class="hidden">
+            <h3>📂 Database Sync</h3>
+            <p style="color:#64748b; font-size:0.95rem; margin:0 0 14px;">Select one or both files, then tap <strong>Upload &amp; Sync</strong>.</p>
+
+            <div style="display:flex; flex-direction:column; gap:12px; margin-bottom:14px;">
+                <div>
+                    <div style="font-size:0.85rem; font-weight:600; color:#475569; margin-bottom:6px; text-transform:uppercase; letter-spacing:0.04em;">Member Details</div>
+                    <div class="drop-zone" onclick="document.getElementById('csvMembership').click()">
+                        <span id="membershipFileDisplay">Tap to select AACMemberDetails CSV</span>
+                        <input type="file" id="csvMembership" class="hidden" accept=".csv" onchange="updateDropLabel('csvMembership','membershipFileDisplay')">
+                    </div>
+                </div>
+                <div>
+                    <div style="font-size:0.85rem; font-weight:600; color:#475569; margin-bottom:6px; text-transform:uppercase; letter-spacing:0.04em;">Family Members</div>
+                    <div class="drop-zone" onclick="document.getElementById('csvFamily').click()">
+                        <span id="familyFileDisplay">Tap to select FamilyMembersListing CSV</span>
+                        <input type="file" id="csvFamily" class="hidden" accept=".csv" onchange="updateDropLabel('csvFamily','familyFileDisplay')">
+                    </div>
+                </div>
+            </div>
+
+            <button id="importBtn" onclick="runRPCImportBoth()" style="background:#16a34a;">Upload &amp; Sync</button>
+
+                        <div style="margin-top:28px;padding-top:20px;border-top:2px solid #e2e8f0;">
+                <h3 style="font-size:1.15rem;">👥 Residents List (for Events)</h3>
+                <p style="color:#64748b; font-size:0.95rem; margin:0 0 14px;">Used by Event Registration search. Importing <strong>replaces the entire list</strong>: Pending, Withdrawn and Terminated people come from the CSV, and Joined members come from the member records. Registrations for past events are not affected.</p>
+                <div class="drop-zone" onclick="document.getElementById('csvResidents').click()">
+                    <span id="residentsFileDisplay">Tap to select DataListing-AACMembership CSV</span>
+                    <input type="file" id="csvResidents" class="hidden" accept=".csv" onchange="updateDropLabel('csvResidents','residentsFileDisplay')">
+                </div>
+                <button id="residentsImportBtn" onclick="runResidentsImport()" style="background:#dc2626;">Replace Residents List</button>
+                <div id="residents-import-result" class="message hidden"></div>
+            </div>
+
+        </div>
+
+        <!-- ── TAB: Activities ETL (admin only) ── -->
+        <div id="activities-etl-section" class="hidden">
+            <h3>📥 Upload Activities</h3>
+            <p style="color:#64748b; font-size:0.95rem; margin:0 0 16px;">Select all 3 source files, then tap <strong>Transform &amp; Sync</strong>. Data will be transformed and upserted directly to the database.</p>
+
+            <div style="font-size:0.85rem; font-weight:600; color:#475569; text-transform:uppercase; letter-spacing:0.04em; margin-bottom:6px;">1. Activity Master (XLSX)</div>
+            <div class="pick-row">
+                <button class="pick-btn" onclick="document.getElementById('etlMaster').click()">Choose File</button>
+                <div id="etlMasterName" class="filename-box">AAC_ActivityMaster.xlsx</div>
+                <input type="file" id="etlMaster" class="hidden" accept=".xlsx" onchange="updateEtlLabel(this,'etlMasterName')">
+            </div>
+
+            <div style="font-size:0.85rem; font-weight:600; color:#475569; text-transform:uppercase; letter-spacing:0.04em; margin-bottom:6px;">2. CPR File (XLSX)</div>
+            <div class="pick-row">
+                <button class="pick-btn" onclick="document.getElementById('etlCpr').click()">Choose File</button>
+                <div id="etlCprName" class="filename-box">CPR2026000001.xlsx</div>
+                <input type="file" id="etlCpr" class="hidden" accept=".xlsx" onchange="updateEtlLabel(this,'etlCprName')">
+            </div>
+
+            <div style="font-size:0.85rem; font-weight:600; color:#475569; text-transform:uppercase; letter-spacing:0.04em; margin-bottom:6px;">3. Attendance (CSV)</div>
+            <div class="pick-row">
+                <button class="pick-btn" onclick="document.getElementById('etlAttendance').click()">Choose File</button>
+                <div id="etlAttendanceName" class="filename-box">AACActivityAttendance.csv</div>
+                <input type="file" id="etlAttendance" class="hidden" accept=".csv" onchange="updateEtlLabel(this,'etlAttendanceName')">
+            </div>
+
+            <button id="etlSyncBtn" onclick="runActivityETL()" style="background:#0ea5e9;">Transform &amp; Sync</button>
+            <div id="etl-status" class="hidden" style="margin-top:12px; padding:12px; border-radius:8px; font-size:0.9rem; text-align:center;"></div>
+        </div>
+
+        <!-- ── TAB: Event Registration (staff + admin) ── -->
+        <div id="register-section" class="hidden">
+            <h3>📝 Event Registration</h3>
+
+            <div style="display:flex;gap:6px;margin-bottom:18px;">
+                <button id="reg-sub-new-btn" onclick="switchRegSubTab('reg-sub-new')"
+                    style="flex:1;margin-top:0;padding:10px 6px;font-size:0.85rem;background:#8b5cf6;color:white;border:none;border-radius:8px;cursor:pointer;font-weight:bold;">➕ New Registration</button>
+                <button id="reg-sub-list-btn" onclick="switchRegSubTab('reg-sub-list')"
+                    style="flex:1;margin-top:0;padding:10px 6px;font-size:0.85rem;background:#e2e8f0;color:#475569;border:none;border-radius:8px;cursor:pointer;font-weight:bold;">📋 Registrations</button>
+            </div>
+
+            <!-- ── Sub-tab A: New Registration ── -->
+            <div id="reg-sub-new">
+                <label>Event</label>
+                <select id="reg-event-select" onchange="onRegEventChange()">
+                    <option value="" disabled selected>-- Loading events... --</option>
+                </select>
+                <div style="display:flex;align-items:center;gap:10px;margin:-6px 0 14px;">
+                    <input type="checkbox" id="reg-include-past" style="width:auto;margin:0;cursor:pointer;" onchange="loadRegistrationEvents()">
+                    <label for="reg-include-past" style="margin:0;text-transform:none;letter-spacing:0;font-size:0.9rem;cursor:pointer;">Include past events (view / export only)</label>
+                </div>
+                <div id="reg-event-info" class="panel hidden"></div>
+
+                <div id="reg-entry-box" class="hidden">
+                    <label>Find a resident</label>
+                    <input type="text" id="reg-search-input" placeholder="Name, NRIC or phone number" maxlength="100" autocomplete="off">
+                    <button onclick="searchResidentsForEvent()">Search residents</button>
+                    <div id="reg-search-results" style="margin-top:14px;"></div>
+
+                    <div class="panel" id="reg-form-box" style="margin-top:16px;">
+                        <h4 id="reg-form-title" style="margin:0 0 6px;">Registration details</h4>
+                        <div id="reg-edit-banner" class="message warn hidden" style="margin:0 0 10px;"></div>
+                        <div id="reg-boundary-warning" class="message warn hidden" style="margin:0 0 10px;text-align:left;">⚠️ This event is for in-boundary residents only. This person appears to live outside the service boundary. You may still register them, but please confirm with the event organiser.</div>
+                        <div id="reg-membership-line" class="hidden" style="margin-bottom:8px;"></div>
+
+                        <label>NRIC</label>
+                        <input type="text" id="reg-nric" maxlength="9" autocomplete="off" autocapitalize="characters" placeholder="e.g. S1234567D">
+                        <div id="reg-nric-hint" class="sub hidden" style="margin:-8px 0 12px;">Manual entry: the NRIC checksum is verified when you register.</div>
+
+                        <label>Full name</label>
+                        <input type="text" id="reg-fullname" maxlength="150" autocomplete="off">
+
+                        <div class="form-row">
+                            <div><label>Date of birth</label><input type="date" id="reg-dob"></div>
+                            <div><label>Age</label><input type="text" id="reg-age" readonly placeholder="-"></div>
+                        </div>
+                        <div class="form-row">
+                            <div><label>Gender</label>
+                                <select id="reg-gender"><option value="">--</option><option>Male</option><option>Female</option></select></div>
+                            <div><label>Contact number</label><input type="tel" id="reg-contact" maxlength="30"></div>
+                        </div>
+                        <div class="form-row">
+                            <div><label>Postal code</label><input type="text" id="reg-postal" maxlength="10"></div>
+                            <div><label>Dietary</label>
+                                <select id="reg-dietary"><option>Regular</option><option>Halal</option><option>Vegetarian</option><option>Others</option></select></div>
+                        </div>
+                        <label>Comments</label>
+                        <textarea id="reg-comments" rows="2" maxlength="500"></textarea>
+
+                        <div id="reg-multi-summary" class="message warn hidden" style="margin:0 0 10px;text-align:left;"></div>
+                        <button id="reg-submit-btn" onclick="submitRegistration()" style="background:#8b5cf6;">Register</button>
+                        <button class="secondary-btn" onclick="resetRegistrationForm()">Clear form</button>
+                        <div id="reg-feedback" class="message hidden"></div>
+                        <div id="reg-duplicate-panel" class="message warn hidden" style="text-align:left;"></div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- ── Sub-tab B: Registrations ── -->
+            <div id="reg-sub-list" class="hidden">
+                <div id="reg-list-empty" class="empty-state">Choose an event on the New Registration tab first.</div>
+                <div id="reg-list-wrap" class="hidden">
+                    <div id="reg-list-eventline" style="margin-bottom:6px;"></div>
+                    <div id="reg-summary" class="sub" style="margin-bottom:8px;"></div>
+                    <button id="reg-export-btn" class="hidden" onclick="exportEventRegistrationsCSV()" style="background:#475569;font-size:0.9rem;padding:12px;">⬇️ Export as CSV</button>
+                    <div id="reg-list-feedback" class="message hidden"></div>
+                    <div id="reg-list" style="margin-top:12px;"></div>
+                </div>
+            </div>
+        </div>
+
+        <!-- ── TAB: Events (admin only) ── -->
+        <div id="events-section" class="hidden">
+            <h3>🎉 Events</h3>
+            <div class="panel">
+                <h4 id="ev-form-title" style="margin:0 0 6px;">New event</h4>
+                <label>Description</label>
+                <input type="text" id="ev-description" maxlength="150" autocomplete="off">
+                <label>Date</label>
+                <input type="date" id="ev-date">
+                <div class="form-row">
+                    <div><label>Start time</label><input type="time" id="ev-start"></div>
+                    <div><label>End time</label><input type="time" id="ev-end"></div>
+                </div>
+                <label>Venue</label>
+                <input type="text" id="ev-venue" maxlength="150" autocomplete="off">
+                <label>Suitable for</label>
+                <div id="ev-suitable-box" style="margin-bottom:14px;"></div>
+
+                <label>Who can attend</label>
+                <div style="margin-bottom:14px;">
+                    <label style="display:flex;align-items:center;gap:8px;margin:4px 0;text-transform:none;letter-spacing:0;font-size:0.95rem;font-weight:400;color:#1c1c1c;">
+                        <input type="radio" name="ev-boundary" id="ev-boundary-all" value="all" checked style="width:auto;margin:0;"> Open to all</label>
+                    <label style="display:flex;align-items:center;gap:8px;margin:4px 0;text-transform:none;letter-spacing:0;font-size:0.95rem;font-weight:400;color:#1c1c1c;">
+                        <input type="radio" name="ev-boundary" id="ev-boundary-in" value="in" style="width:auto;margin:0;"> Within service boundary only</label>
+                </div>
+
+                <label>Registration closes at (optional)</label>
+                <input type="datetime-local" id="ev-closes">
+                <div class="sub" style="margin:-8px 0 14px;">Singapore time (SGT). Leave empty for no closing date.</div>
+
+                <label>Note</label>
+                <textarea id="ev-note" rows="2" maxlength="500"></textarea>
+                <label>Capacity</label>
+                <div style="display:flex;align-items:center;gap:10px;margin-bottom:6px;">
+                    <input type="checkbox" id="ev-unlimited" checked style="width:auto;margin:0;cursor:pointer;" onchange="toggleCapacityInput()">
+                    <label for="ev-unlimited" style="margin:0;text-transform:none;letter-spacing:0;font-size:0.95rem;cursor:pointer;">Unlimited</label>
+                </div>
+                <input type="number" id="ev-capacity" min="1" max="998" placeholder="Maximum number of attendees" class="hidden">
+                <button id="ev-save-btn" onclick="saveEvent()" style="background:#ec4899;">Save event</button>
+                <button id="ev-cancel-edit-btn" class="secondary-btn hidden" onclick="resetEventForm()">Cancel edit</button>
+                <div id="ev-feedback" class="message hidden"></div>
+            </div>
+
+            <div style="display:flex;align-items:center;gap:10px;margin-bottom:12px;">
+                <input type="checkbox" id="ev-show-past" style="width:auto;margin:0;cursor:pointer;" onchange="loadEventsAdmin()">
+                <label for="ev-show-past" style="margin:0;text-transform:none;letter-spacing:0;font-size:0.95rem;cursor:pointer;">Show past events</label>
+            </div>
+            <div id="events-list"></div>
+        </div>
+
+        <button onclick="signOut()" class="logout-btn">Sign Out</button>
+    </div><!-- /main-app -->
+</div><!-- /container -->
+
+<!-- Resident search pop-up -->
+<div id="resident-search-modal" class="modal-overlay hidden" onclick="closeResidentModal()">
+    <div class="modal-body" onclick="event.stopPropagation()">
+        <div class="modal-head"><strong>Select a resident</strong><button class="modal-close" onclick="closeResidentModal()" aria-label="Close">✕</button></div>
+        <div class="sub" style="margin-bottom:8px;">Tap a person to fill the form. Tick household members to register them together.</div>
+        <div id="resident-modal-list"></div>
+    </div>
+</div>
+
+<script>
+    // ─────────────────────────────────────────────
+    //  STATE
+    // ─────────────────────────────────────────────
+    let isRecovering = false;
+
+    // ─────────────────────────────────────────────
+    //  UI HELPERS
+    // ─────────────────────────────────────────────
+
+    // XSS defence: escape all database values before injecting into innerHTML
+    function sanitise(str) {
+        if (str === null || str === undefined) return '';
+        return String(str)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#x27;');
+    }
+
+    function showMsg(text, type) {
+        const el = document.getElementById('msg');
+        el.innerText = text;
+        el.className = `message ${type}`;
+        el.classList.remove('hidden');
+        setTimeout(() => el.classList.add('hidden'), 5000);
+    }
+
+    function showView(sectionId) {
+        ['login-section','reset-section','password-update-section',
+         'search-section','activity-section','etl-section','activities-etl-section','register-section','events-section']
+            .forEach(id => { const el = document.getElementById(id); if (el) el.classList.add('hidden'); });
+        document.getElementById(sectionId).classList.remove('hidden');
+    }
+
+    function switchTab(viewId) {
+        ['search-section','activity-section','etl-section','activities-etl-section','register-section','events-section']
+            .forEach(id => { const el = document.getElementById(id); if (el) el.classList.add('hidden'); });
+        document.getElementById(viewId).classList.remove('hidden');
+
+        document.querySelectorAll('.tab-nav button').forEach(b => b.classList.remove('active'));
+        const btnMap = {
+            'search-section':         'search-tab-btn',
+            'activity-section':       'activity-tab-btn',
+            'etl-section':            'admin-tab-btn',
+            'activities-etl-section': 'etl-tab-btn',
+            'register-section':       'register-tab-btn',
+            'events-section':         'events-tab-btn'
+        };
+        document.getElementById(btnMap[viewId]).classList.add('active');
+
+        // refresh live data whenever these tabs are opened
+        if (viewId === 'register-section') loadRegistrationEvents();
+        if (viewId === 'events-section')   loadEventsAdmin();
+    }
+
+    function switchReportsSubTab(subTabId) {
+        ['sub-reports','sub-attendance','sub-inactive'].forEach(id => {
+            document.getElementById(id).classList.add('hidden');
+        });
+        document.getElementById(subTabId).classList.remove('hidden');
+
+        const btns = {
+            'sub-reports':    'sub-reports-btn',
+            'sub-attendance': 'sub-attendance-btn',
+            'sub-inactive':   'sub-inactive-btn'
+        };
+        Object.entries(btns).forEach(([tab, btnId]) => {
+            const btn = document.getElementById(btnId);
+            if (tab === subTabId) {
+                btn.style.background = tab === 'sub-inactive' ? '#6366f1' : '#f59e0b';
+                btn.style.color = 'white';
+            } else {
+                btn.style.background = '#e2e8f0';
+                btn.style.color = '#475569';
+            }
+        });
+
+        // Init inactive tab on open
+        if (subTabId === 'sub-inactive') {
+            const today = new Date();
+            const fyStart = today.getMonth() >= 3
+                ? new Date(today.getFullYear(), 3, 1)
+                : new Date(today.getFullYear() - 1, 3, 1);
+            document.getElementById('fy-label').innerText =
+                `📅 Current FY: ${fyStart.toLocaleDateString('en-SG', { day:'numeric', month:'long', year:'numeric' })} onwards`;
+            toggleInactiveMode();
+        }
+    }
+
+    function handleKeyPress(event) { if (event.key === "Enter") handleSearch(); }
+
+    function updateDropLabel(inputId, labelId) {
+        const f = document.getElementById(inputId).files[0];
+        const fallbacks = {
+            membershipFileDisplay: 'Tap to select AACMemberDetails CSV',
+            familyFileDisplay:     'Tap to select FamilyMembersListing CSV',
+            residentsFileDisplay:  'Tap to select DataListing-AACMembership CSV'
+        };
+        document.getElementById(labelId).innerText = f ? f.name : (fallbacks[labelId] || 'Tap to select a file');
+        document.getElementById(inputId).closest('.drop-zone').classList.toggle('selected', !!f);
+    }
+
+    let passwordVisibilityTimer = null;
+    function togglePasswordVisibility(inputId) {
+        const input = document.getElementById(inputId);
+        const icon  = input.nextElementSibling;
+        const isShowing = input.type === 'password';
+        input.type  = isShowing ? 'text' : 'password';
+        icon.innerText = isShowing ? '🔒' : '👁️';
+
+        // Auto-revert to hidden after 5 seconds for security
+        if (passwordVisibilityTimer) clearTimeout(passwordVisibilityTimer);
+        if (isShowing) {
+            passwordVisibilityTimer = setTimeout(() => {
+                input.type = 'password';
+                icon.innerText = '👁️';
+            }, 5000);
+        }
+    }
+
+    // ─────────────────────────────────────────────
+    //  AUTH
+    // ─────────────────────────────────────────────
+    async function signIn() {
+        const btn   = document.querySelector('#login-section button');
+        const email = document.getElementById('email').value.trim();
+        const password = document.getElementById('password').value;
+
+        if (!email || !password) return showMsg("Please enter your email and password.", "error");
+
+        btn.innerText = "Signing in...";
+        btn.disabled  = true;
+
+        try {
+            const { error } = await supabaseClient.auth.signInWithPassword({ email, password });
+            if (error) {
+                showMsg(error.message, 'error');
+                btn.innerText = "Sign In";
+                btn.disabled  = false;
+                return;
+            }
+            window.location.reload();
+        } catch (err) {
+            showMsg("An unexpected error occurred. Please try again.", "error");
+            btn.innerText = "Sign In";
+            btn.disabled  = false;
+        }
+    }
+
+    async function sendResetEmail() {
+        const email = document.getElementById('reset-email').value;
+        if (!email) return showMsg("Please enter your email", "error");
+        const redirectUrl = window.location.origin + window.location.pathname;
+        const { error } = await supabaseClient.auth.resetPasswordForEmail(email, { redirectTo: redirectUrl });
+        if (error) return showMsg(error.message, "error");
+        showMsg("Reset link sent to your email!", "success");
+    }
+
+    async function updatePassword() {
+        const newPassword = document.getElementById('new-password').value;
+        if (newPassword.length < 6) return showMsg("Min 6 characters required", "error");
+
+        const { data: userData, error } = await supabaseClient.auth.updateUser({ password: newPassword });
+        if (error) return showMsg(error.message, "error");
+
+        // Flip has_set_password flag now that a real password exists
+        const userId = userData?.user?.id;
+        if (userId) {
+            const { error: flagError } = await supabaseClient
+                .from('profiles')
+                .update({ has_set_password: true })
+                .eq('id', userId);
+            if (flagError) {
+                console.error("Failed to update has_set_password flag:", flagError.message);
+                showMsg("Password set, but a setup step failed. Please contact your admin.", "error");
+                return;
+            }
+        }
+
+        isRecovering = false;
+        showMsg("Password set successfully!", "success");
+        await proceedToMainApp(userId);
+    }
+
+    // ─────────────────────────────────────────────
+    //  MEMBER SEARCH
+    // ─────────────────────────────────────────────
+    async function handleSearch() {
+        const term = document.getElementById('search-input').value.trim();
+        const resultsDiv = document.getElementById('search-results');
+        if (term.length < 2) return;
+        resultsDiv.innerHTML = "<p>Searching...</p>";
+        const { data, error } = await supabaseClient.rpc('search_members_generic', { search_term: term });
+        if (error) { resultsDiv.innerHTML = `<div class="message error">${sanitise(error.message)}</div>`; return; }
+        if (!data || data.length === 0) { resultsDiv.innerHTML = `<div class="empty-state"><p>🚫 No results found</p></div>`; return; }
+        resultsDiv.innerHTML = data.map(member => `
+            <div class="result-item">
+                <div class="member-header">
+                    <div>
+                        <div class="member-name">${sanitise(member.fullnamenative)}${member.toaddressas ? ` (${sanitise(member.toaddressas)})` : ''}</div>
+                        ${member.currentmembershipstatus === 'Terminated' ? `<span style="color:#ef4444;font-weight:600;font-size:0.9rem;">Terminated</span>` : ''}
+                        ${member.household_count > 0 ? `<div style="margin-top:4px;"><span style="background:#eef2ff;color:#6366f1;padding:3px 10px;border-radius:12px;font-size:0.8rem;font-weight:600;">🏠 ${member.household_count} household member${member.household_count === 1 ? '' : 's'}</span></div>` : ''}
+                    </div>
+                    <div style="display:flex; gap:8px; flex-direction:column;">
+                        <button class="nok-btn" onclick="fetchNOK('${sanitise(member.registrationdocumentnumber)}')">NOK</button>
+                        ${member.household_count > 0 ? `<button class="nok-btn" style="background:#6366f1;" onclick="fetchHousehold('${sanitise(member.registrationdocumentnumber)}')">Household</button>` : ''}
+                        <button class="nok-btn" style="background:#0ea5e9;" onclick="fetchMemberActivities('${sanitise(member.registrationdocumentnumber)}')">Activities</button>
+                    </div>
+                </div>
+                <div class="member-details">
+                    <strong>Gender:</strong> ${sanitise(member.gender) || 'Not Specified'}<br>
+                    <strong>DOB:</strong> ${sanitise(member.dateofbirth) || 'N/A'}<br>
+                    <strong>NRIC:</strong> ${sanitise(member.registrationdocumentnumber)}<br>
+                    <strong>Tel:</strong> ${sanitise(member.phone) || 'N/A'}
+                </div>
+                <div class="result-address">
+                    <strong>Address:</strong><br>${sanitise(member.fulladdress) || 'N/A'}
+                    <div style="margin-top:8px;"><strong>In Service Boundary:</strong> ${member.resideswithinserviceboundarystr ? '<span style="color:#16a34a;">Yes</span>' : '<span style="color:#ef4444;">No</span>'}</div>
+                </div>
+                <div id="nok-list-${sanitise(member.registrationdocumentnumber)}" class="nok-container hidden"></div>
+                <div id="household-list-${sanitise(member.registrationdocumentnumber)}" class="nok-container hidden" style="border-color:#6366f1;"></div>
+                <div id="activities-list-${sanitise(member.registrationdocumentnumber)}" class="nok-container hidden" style="border-color:#0ea5e9;"></div>
+            </div>`).join('');
+    }
+
+    async function fetchNOK(regNo) {
+        const container = document.getElementById(`nok-list-${regNo}`);
+        if (!container.classList.contains('hidden')) { container.classList.add('hidden'); return; }
+        container.classList.remove('hidden');
+        container.innerHTML = "Loading NOK...";
+        const { data, error } = await supabaseClient.rpc('get_member_nok', { reg_no: regNo });
+        // FIX #9 surface NOK fetch errors rather than silently showing nothing
+        if (error) { container.innerHTML = `<p style="color:#ef4444;">Error: ${sanitise(error.message)}</p>`; return; }
+        if (!data || data.length === 0) { container.innerHTML = "<p>No NOK found.</p>"; return; }
+        container.innerHTML = `<div style="font-weight:bold;color:#3b82f6;">Family Contacts:</div>` +
+            data.map(nok => `
+                <div style="font-size:1rem;padding:8px 0;border-bottom:1px solid #eee;">
+                    <strong>${sanitise(nok.familymembername)}</strong> (${sanitise(nok.relationshiptofollowiltcmasterlist) || 'N/A'})<br>
+                    Mobile: ${sanitise(nok.mobilephone) || 'N/A'}
+                </div>`).join('');
+    }
+
+    function calcAge(dobStr) {
+        if (!dobStr) return 'N/A';
+        const dob = new Date(dobStr);
+        if (isNaN(dob.getTime())) return 'N/A';
+        const today = new Date();
+        let age = today.getFullYear() - dob.getFullYear();
+        const hasNotHadBirthdayYet = (today.getMonth() < dob.getMonth()) ||
+            (today.getMonth() === dob.getMonth() && today.getDate() < dob.getDate());
+        if (hasNotHadBirthdayYet) age--;
+        return age;
+    }
+
+    async function fetchMemberActivities(regNo) {
+        const container = document.getElementById(`activities-list-${regNo}`);
+        if (!container.classList.contains('hidden')) { container.classList.add('hidden'); return; }
+        container.classList.remove('hidden');
+        container.innerHTML = "Loading activities...";
+        const { data, error } = await supabaseClient.rpc('get_member_activities', { reg_no: regNo });
+        if (error) { container.innerHTML = `<p style="color:#ef4444;">Error: ${sanitise(error.message)}</p>`; return; }
+        if (!data || data.length === 0) { container.innerHTML = "<p>No activities found.</p>"; return; }
+        container.innerHTML = `<div style="font-weight:bold;color:#0ea5e9;">🏃 Activities (${data.length}):</div>` +
+            data.map(a => `
+                <div style="font-size:1rem;padding:8px 0;border-bottom:1px solid #eee;">
+                    ${sanitise(a.activitydatedisplay)} &nbsp;·&nbsp; ${sanitise(a.activitydisplay)}
+                </div>`).join('');
+    }
+
+    async function fetchHousehold(regNo) {
+        const container = document.getElementById(`household-list-${regNo}`);
+        if (!container.classList.contains('hidden')) { container.classList.add('hidden'); return; }
+        container.classList.remove('hidden');
+        container.innerHTML = "Loading household members...";
+        const { data, error } = await supabaseClient.rpc('get_household_members', { reg_no: regNo });
+        if (error) { container.innerHTML = `<p style="color:#ef4444;">Error: ${sanitise(error.message)}</p>`; return; }
+        if (!data || data.length === 0) { container.innerHTML = "<p>No other household members found.</p>"; return; }
+        container.innerHTML = `<div style="font-weight:bold;color:#6366f1;">🏠 Household Members:</div>` +
+            data.map(h => `
+                <div style="font-size:1rem;padding:8px 0;border-bottom:1px solid #eee;">
+                    <strong>${sanitise(h.fullnamenative)}</strong>
+                    ${h.currentmembershipstatus === 'Terminated' ? `<span style="color:#ef4444;font-weight:600;font-size:0.8rem;"> (Terminated)</span>` : ''}<br>
+                    Gender: ${sanitise(h.gender) || 'N/A'} &nbsp;·&nbsp; Age: ${calcAge(h.dateofbirth)} &nbsp;·&nbsp; DOB: ${sanitise(h.dateofbirth) || 'N/A'}<br>
+                    Tel: ${sanitise(h.phone) || 'N/A'}
+                </div>`).join('');
+    }
+
+    // ─────────────────────────────────────────────
+    //  ACTIVITY REPORTS
+    // ─────────────────────────────────────────────
+    async function loadReports() {
+        const select = document.getElementById('report-select');
+        try {
+            const response = await fetch('reports.json');
+            if (!response.ok) throw new Error(`HTTP ${response.status} loading reports.json`);
+            const data = await response.json();
+            const reports = data.reports || data;
+            if (!Array.isArray(reports) || reports.length === 0) throw new Error("reports.json is empty or malformed");
+
+            reports.forEach(report => {
+                const opt = document.createElement('option');
+                opt.value     = report.id;
+                opt.innerText = report.name;
+                select.appendChild(opt);
+            });
+            select.disabled = false;
+        } catch (err) {
+            console.error("Failed to load reports.json:", err);
+            showMsg(`Could not load report list: ${err.message}`, "error");
+            select.disabled = true;
+            const runBtn = document.getElementById('run-btn');
+            if (runBtn) runBtn.disabled = true;
+        }
+    }
+
+    async function runReport() {
+        const btn       = document.getElementById('run-btn');
+        const reportRPC = document.getElementById('report-select').value;
+        const startM    = document.getElementById('start-month').value;
+        const endM      = document.getElementById('end-month').value;
+        const resultBox = document.getElementById('result-box');
+        const resultContainer = document.getElementById('result-container');
+
+        if (!reportRPC || !startM || !endM) {
+            showMsg("Please select a report and date range", "error");
+            return;
+        }
+
+        if (startM > endM) {
+            showMsg("Start month cannot be after end month", "error");
+            return;
+        }
+
+        const start_date = `${startM}-01`;
+        const endParts   = endM.split('-');
+        const lastDay    = new Date(endParts[0], endParts[1], 0).getDate();
+        const end_date   = `${endM}-${lastDay}`;
+
+        btn.innerText    = "Calculating...";
+        btn.disabled     = true;
+        resultContainer.classList.remove('hidden');
+        resultBox.innerHTML = "Processing...";
+        document.getElementById('data-coverage').innerText = `${startM} → ${endM}`;
+
+        // Remove any existing export button and header
+        const existingExportBtn = document.getElementById('export-csv-btn');
+        if (existingExportBtn) existingExportBtn.remove();
+        const existingHeader = document.getElementById('results-header');
+        if (existingHeader) existingHeader.remove();
+
+        const { data: { session } } = await supabaseClient.auth.getSession();
+        if (!session) {
+            showMsg("Your session has expired. Please log in again.", "error");
+            resultBox.innerHTML = "Session expired.";
+            btn.innerText = "Execute Query";
+            btn.disabled  = false;
+            return;
+        }
+
+        try {
+            const { data, error } = await supabaseClient.rpc(reportRPC, { start_date, end_date });
+            if (error) throw error;
+
+            // Create results header with export button
+            const headerDiv = document.createElement('div');
+            headerDiv.id = 'results-header';
+            headerDiv.style.cssText = 'display: flex; justify-content: space-between; align-items: center; margin: 16px 0 12px 0; padding: 12px 16px; background: #f8fafc; border-radius: 8px; border: 1px solid #e2e8f0;';
+            
+            const rowCountSpan = document.createElement('span');
+            rowCountSpan.style.cssText = 'font-weight: 600; color: #475569;';
+            
+            const exportBtn = document.createElement('button');
+            exportBtn.id = 'export-csv-btn';
+            exportBtn.innerText = '📥 Download CSV';
+            exportBtn.style.cssText = 'background: #3b82f6; color: white; border: none; border-radius: 6px; padding: 8px 20px; font-weight: 600; cursor: pointer; font-size: 0.9rem; transition: opacity 0.2s;';
+            exportBtn.onmouseover = () => exportBtn.style.opacity = '0.85';
+            exportBtn.onmouseout = () => exportBtn.style.opacity = '1';
+            exportBtn.onclick = exportReportToCSV;
+            
+            headerDiv.appendChild(rowCountSpan);
+            headerDiv.appendChild(exportBtn);
+            
+            // Insert header before result box
+            resultContainer.insertBefore(headerDiv, resultBox);
+
+            if (Array.isArray(data)) {
+                if (data.length === 0) {
+                    resultBox.innerHTML = "<p style='text-align:center'>No records found.</p>";
+                    rowCountSpan.innerText = '📊 0 rows';
+                    exportBtn.disabled = true;
+                    exportBtn.style.opacity = '0.5';
+                    exportBtn.title = 'No data to export';
+                } else {
+                    rowCountSpan.innerText = `📊 ${data.length.toLocaleString()} rows`;
+                    
+                    // Store the original column names for CSV export
+                    const originalHeaders = Object.keys(data[0]);
+                    // Store them on the result box for the export function to access
+                    resultBox.dataset.headers = JSON.stringify(originalHeaders);
+                    
+                    // Display with formatted headers (spaces, uppercase for readability)
+                    const displayHeaders = originalHeaders.map(h => h.replace(/_/g,' ').toUpperCase());
+                    let html = `<table><thead><tr>${displayHeaders.map(h => `<th>${sanitise(h)}</th>`).join('')}</tr></thead><tbody>`;
+                    data.forEach(row => {
+                        html += `<tr>${originalHeaders.map(h => `<td>${sanitise(row[h]) ?? '-'}</td>`).join('')}</tr>`;
+                    });
+                    html += `</tbody></table>`;
+                    resultBox.innerHTML = html;
+                    
+                    // Enable export button
+                    exportBtn.disabled = false;
+                    exportBtn.style.opacity = '1';
+                }
+            } else {
+                // Handle single-number reports (non-array results)
+                resultBox.innerHTML = `<span class="big-number">${data ?? 0}</span>`;
+                rowCountSpan.innerText = '📊 Result';
+                exportBtn.disabled = false;
+                exportBtn.style.opacity = '1';
+                
+                // For single numbers, handle export differently
+                exportBtn.onclick = () => {
+                    const val = data ?? 0;
+                    const csvContent = '\uFEFFResult\n' + val;
+                    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+                    const link = document.createElement('a');
+                    const url = URL.createObjectURL(blob);
+                    link.href = url;
+                    link.download = `${reportRPC}_${startM}_to_${endM}.csv`;
+                    document.body.appendChild(link);
+                    link.click();
+                    document.body.removeChild(link);
+                    URL.revokeObjectURL(url);
+                    showMsg('✅ CSV exported successfully', 'success');
+                };
+            }
+        } catch (err) {
+            console.error("Report RPC failed:", err);
+
+            const isPermissionError =
+                err?.code === '42501' ||
+                err?.code === 'PGRST301' ||
+                /permission denied|JWT|not authorized/i.test(err?.message || '');
+
+            if (isPermissionError) {
+                showMsg("You don't have permission to run this report, or your session expired. Please refresh and log in again.", "error");
+                resultBox.innerHTML = "Access denied.";
+            } else {
+                showMsg(err.message || "An unexpected error occurred while running this report.", "error");
+                resultBox.innerHTML = "Error loading data.";
+            }
+        } finally {
+            btn.innerText = "Execute Query";
+            btn.disabled  = false;
+        }
+    }
+
+    // ─────────────────────────────────────────────
+    //  EXPORT REPORT TO CSV
+    // ─────────────────────────────────────────────
+    function exportReportToCSV() {
+        const resultBox = document.getElementById('result-box');
+        const reportSelect = document.getElementById('report-select');
+        const startM = document.getElementById('start-month').value;
+        const endM = document.getElementById('end-month').value;
+        const exportBtn = document.getElementById('export-csv-btn');
+        
+        // Check if there's data to export
+        const table = resultBox.querySelector('table');
+        if (!table) {
+            showMsg("No data to export. Please run a report first.", "error");
+            return;
+        }
+        
+        // Get the original column names stored during report generation
+        let originalHeaders = [];
+        try {
+            originalHeaders = JSON.parse(resultBox.dataset.headers || '[]');
+        } catch (e) {
+            // Fallback: try to extract from thead
+            const thead = table.querySelector('thead');
+            if (thead) {
+                const headerCells = thead.querySelectorAll('th');
+                headerCells.forEach(th => {
+                    // Convert display header back to original format (lowercase, underscores)
+                    const displayHeader = th.innerText.trim();
+                    originalHeaders.push(displayHeader.toLowerCase().replace(/ /g, '_'));
+                });
+            }
+        }
+        
+        // If no original headers found, use display headers
+        if (originalHeaders.length === 0) {
+            const thead = table.querySelector('thead');
+            if (thead) {
+                const headerCells = thead.querySelectorAll('th');
+                headerCells.forEach(th => {
+                    originalHeaders.push(th.innerText.trim());
+                });
+            }
+        }
+        
+        // Get report name for filename
+        const reportName = reportSelect.options[reportSelect.selectedIndex]?.text || 'report';
+        const filename = `${reportName.replace(/\s+/g, '_')}_${startM}_to_${endM}.csv`;
+        
+        // Show processing state
+        const originalText = exportBtn.innerText;
+        exportBtn.disabled = true;
+        exportBtn.innerText = "⏳ Generating...";
+        
+        // Use setTimeout to allow UI to update before heavy processing
+        setTimeout(() => {
+            try {
+                // Extract data from table
+                const rows = [];
+                
+                // Get data from tbody
+                const tbody = table.querySelector('tbody');
+                if (tbody) {
+                    const dataRows = tbody.querySelectorAll('tr');
+                    dataRows.forEach(tr => {
+                        const rowData = [];
+                        const cells = tr.querySelectorAll('td');
+                        cells.forEach(td => rowData.push(td.innerText.trim()));
+                        rows.push(rowData);
+                    });
+                }
+                
+                // Build CSV content
+                let csvContent = '';
+                
+                // Add BOM for UTF-8 (helps Excel)
+                csvContent += '\uFEFF';
+                
+                // Add headers - use original column names (lowercase, underscores)
+                if (originalHeaders.length > 0) {
+                    csvContent += originalHeaders.map(h => `"${h.replace(/"/g, '""')}"`).join(',') + '\n';
+                }
+                
+                // Add data rows
+                rows.forEach(row => {
+                    csvContent += row.map(cell => `"${cell.replace(/"/g, '""')}"`).join(',') + '\n';
+                });
+                
+                // Create download
+                const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+                const link = document.createElement('a');
+                const url = URL.createObjectURL(blob);
+                link.href = url;
+                link.download = filename;
+                document.body.appendChild(link);
+                link.click();
+                document.body.removeChild(link);
+                URL.revokeObjectURL(url);
+                
+                showMsg(`✅ CSV exported: ${filename} (${rows.length.toLocaleString()} rows)`, "success");
+            } catch (error) {
+                console.error("Export failed:", error);
+                showMsg(`Export failed: ${error.message}`, "error");
+            } finally {
+                exportBtn.disabled = false;
+                exportBtn.innerText = originalText;
+            }
+        }, 100);
+    }
+
+    // ─────────────────────────────────────────────
+    //  ADMIN – MEMBERS DATABASE SYNC
+    // ─────────────────────────────────────────────
+    const etlConfig = {
+        membership: {
+            rpc: 'import_and_merge_members',
+            mapping: {
+                'RegistrationDocumentNumber':        'registrationdocumentnumber',
+                'FullNameNative':                    'fullnamenative',
+                'ToAddressAs':                       'toaddressas',
+                'DateOfBirth':                       'dateofbirth',
+                'Gender':                            'gender',
+                'Phone':                             'phone',
+                'ResidesWithinServiceBoundaryStr':   'resideswithinserviceboundarystr',
+                'FullAddress':                       'fulladdress',
+                'CurrentMembershipStatus':           'currentmembershipstatus'
+            }
+        },
+        family: {
+            rpc: 'import_and_merge_family',
+            mapping: {
+                'Patient_NRIC_Fin_Passport_No___':                     'patientnricfinpassportno',
+                'Family_Member_Name__':                                 'familymembername',
+                'Relationship____To_follow_ILTC_Master_List_':         'relationshiptofollowiltcmasterlist',
+                'Home_Phone':                                          'homephone',
+                'Mobile_Phone':                                        'mobilephone'
+            }
+        }
+    };
+
+    function parseAndTransform(file, setup) {
+        return new Promise((resolve, reject) => {
+            Papa.parse(file, {
+                header: true, skipEmptyLines: true,
+                complete(results) {
+                    // FIX #7: surface PapaParse row-level errors
+                    if (results.errors && results.errors.length > 0) {
+                        const sample = results.errors.slice(0, 3).map(e => `Row ${e.row}: ${e.message}`).join('; ');
+                        console.warn("CSV parse warnings:", results.errors);
+                        // Non-fatal: warn but continue with successfully parsed rows
+                        showMsg(`CSV parse warnings (${results.errors.length} rows affected): ${sample}`, "error");
+                    }
+
+                    // FIX #10: validate required columns exist before transforming.
+                    // Without this, picking the wrong file silently produces all-empty
+                    // rows and the sync still reports "Successful".
+                    const foundCols = (results.meta && results.meta.fields)
+                        ? results.meta.fields
+                        : (results.data.length > 0 ? Object.keys(results.data[0]) : []);
+                    const requiredCols = Object.keys(setup.mapping);
+                    const missingCols = requiredCols.filter(c => !foundCols.includes(c));
+                    if (missingCols.length > 0) {
+                        reject(new Error(
+                            `This CSV is missing required columns: ${missingCols.join(', ')}. ` +
+                            `Found: [${foundCols.join(', ') || 'none'}]. Is this the correct file?`
+                        ));
+                        return;
+                    }
+
+                    const checkBoundary = requiredCols.includes('ResidesWithinServiceBoundaryStr');
+                    const checkDOB      = requiredCols.includes('DateOfBirth');
+
+                    let skippedNoBoundary = 0;
+                    let skippedBadDOB     = 0;
+                    const transformed = [];
+
+                    results.data.forEach(row => {
+                        let r = {};
+                        let skipRow = false;
+
+                        for (let k in setup.mapping) {
+                            let v = (row[k] !== undefined && row[k] !== null) ? String(row[k]).trim() : '';
+
+                            // FIX #11: a missing boundary value must not silently become
+                            // "false" — that miscodes an unknown status as "out of boundary",
+                            // which can wrongly exclude a senior from in-boundary reports.
+                            // Skip the row instead and report it, rather than guessing.
+                            if (k === 'ResidesWithinServiceBoundaryStr') {
+                                if (v === '') {
+                                    skippedNoBoundary++;
+                                    skipRow = true;
+                                } else {
+                                    v = v.toLowerCase() === 'yes' ? 'true' : 'false';
+                                }
+                            }
+
+                            // FIX #12: a missing/unparseable date of birth previously got sent
+                            // through as-is and would fail the *entire* batch insert at the
+                            // database layer (one bad row blocking everyone else's sync).
+                            // Skip just that row instead.
+                            if (k === 'DateOfBirth') {
+                                if (v === '') {
+                                    skippedBadDOB++;
+                                    skipRow = true;
+                                } else if (v.includes('-')) {
+                                    const d = new Date(v);
+                                    if (!isNaN(d)) {
+                                        v = d.toISOString().split('T')[0];
+                                    } else {
+                                        skippedBadDOB++;
+                                        skipRow = true;
+                                    }
+                                }
+                            }
+
+                            r[setup.mapping[k]] = v;
+                        }
+
+                        if (!skipRow) transformed.push(r);
+                    });
+
+                    resolve({
+                        rows: transformed,
+                        skipped: {
+                            noBoundary: checkBoundary ? skippedNoBoundary : 0,
+                            badDOB:     checkDOB ? skippedBadDOB : 0
+                        }
+                    });
+                },
+                error: reject
+            });
+        });
+    }
+
+    async function runRPCImportBoth() {
+        const membershipFile = document.getElementById('csvMembership').files[0];
+        const familyFile     = document.getElementById('csvFamily').files[0];
+        if (!membershipFile && !familyFile) return showMsg("Please select at least one file.", "error");
+
+        document.getElementById('importBtn').disabled = true;
+        showMsg("Syncing with database...", "success");
+
+        try {
+            const results = [];
+            if (membershipFile) {
+                const { rows, skipped } = await parseAndTransform(membershipFile, etlConfig.membership);
+                if (rows.length === 0) throw new Error("Member Details CSV appears empty after parsing (or every row was skipped — check warnings below).");
+                const { error } = await supabaseClient.rpc(etlConfig.membership.rpc, { import_data: rows });
+                if (error) throw new Error(`Member Details: ${error.message}`);
+
+                let summary = `Member Details ✓ (${rows.length} synced)`;
+                const skipNotes = [];
+                if (skipped.noBoundary > 0) skipNotes.push(`${skipped.noBoundary} missing boundary status`);
+                if (skipped.badDOB > 0)     skipNotes.push(`${skipped.badDOB} missing/invalid date of birth`);
+                if (skipNotes.length > 0)   summary += ` — skipped: ${skipNotes.join(', ')}`;
+                results.push(summary);
+            }
+            if (familyFile) {
+                const { rows } = await parseAndTransform(familyFile, etlConfig.family);
+                if (rows.length === 0) throw new Error("Family Members CSV appears empty after parsing.");
+                const { error } = await supabaseClient.rpc(etlConfig.family.rpc, { import_data: rows });
+                if (error) throw new Error(`Family Members: ${error.message}`);
+                results.push(`Family Members ✓ (${rows.length} synced)`);
+            }
+            showMsg(`Sync Successful: ${results.join(" | ")}`, "success");
+            loadSyncMetadata();
+        } catch (e) {
+            showMsg(e.message, "error");
+        } finally {
+            document.getElementById('importBtn').disabled = false;
+        }
+    }
+
+    // ─────────────────────────────────────────────
+    //  ACTIVITY ETL – TRANSFORM & SYNC
+    // ─────────────────────────────────────────────
+    function updateEtlLabel(input, displayId) {
+        const display = document.getElementById(displayId);
+        if (input.files.length > 0) {
+            display.innerText = input.files[0].name;
+            display.classList.add('has-file');
+        }
+    }
+
+    // FIX #1: explicit file extension validation
+    function validateFileExt(file, expectedExts) {
+        const ext = file.name.split('.').pop().toLowerCase();
+        if (!expectedExts.includes(ext)) {
+            throw new Error(`"${file.name}" is not a valid file. Expected: .${expectedExts.join(' or .')}`);
+        }
+    }
+
+    // FIX #2: date parsing — returns null on failure instead of original string
+    function formatToISODate(str) {
+        if (!str) return null;
+        // Handle DD-Mon-YYYY format
+        const match = str.match(/^(\d{1,2})-(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)-(\d{4})/i);
+        if (match) {
+            const months = { jan:"01", feb:"02", mar:"03", apr:"04", may:"05", jun:"06", jul:"07", aug:"08", sep:"09", oct:"10", nov:"11", dec:"12" };
+            return `${match[3]}-${months[match[2].toLowerCase()]}-${match[1].padStart(2,"0")}`;
+        }
+        // Handle Excel serial numbers (numeric strings)
+        if (/^\d+$/.test(String(str).trim())) {
+            const excelEpoch = new Date(1899, 11, 30);
+            const d = new Date(excelEpoch.getTime() + Number(str) * 86400000);
+            if (!isNaN(d)) return d.toISOString().split('T')[0];
+        }
+        // Handle YYYY-MM-DD or other JS-parseable formats
+        const d = new Date(str);
+        if (!isNaN(d)) return d.toISOString().split('T')[0];
+        return null; // unparseable
+    }
+
+    // FIX #4: sanitise age to integer or null
+    function sanitiseAge(val) {
+        if (val === null || val === undefined || String(val).trim() === '') return '';
+        const n = parseInt(String(val).trim(), 10);
+        return isNaN(n) ? '' : n;
+    }
+
+    async function parseExcel(file) {
+        const data = await file.arrayBuffer();
+        const wb = XLSX.read(data);
+        return XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { range: 0 });
+    }
+
+    async function parseCPR(file) {
+        const data = await file.arrayBuffer();
+        const wb = XLSX.read(data);
+        const sheet = wb.Sheets[wb.SheetNames[0]];
+        const rows = XLSX.utils.sheet_to_json(sheet, { header: 1 });
+        const headerIndex = rows.findIndex(row => Array.isArray(row) && row.includes("UIN / NRIC"));
+        if (headerIndex === -1) throw new Error('CPR file: could not find "UIN / NRIC" column. Is this the correct file?');
+        return XLSX.utils.sheet_to_json(sheet, { range: headerIndex });
+    }
+
+    function parseCSVFile(file) {
+        return new Promise((resolve, reject) => {
+            Papa.parse(file, {
+                header: true, skipEmptyLines: true,
+                complete(results) {
+                    // FIX #7: surface PapaParse row-level errors for attendance CSV
+                    if (results.errors && results.errors.length > 0) {
+                        console.warn("Attendance CSV parse warnings:", results.errors);
+                    }
+                    resolve({ data: results.data, errors: results.errors || [] });
+                },
+                error: reject
+            });
+        });
+    }
+
+    function showEtlStatus(text, isError = false) {
+        const el = document.getElementById('etl-status');
+        el.innerText = text;
+        el.style.background = isError ? '#fee2e2' : '#dcfce7';
+        el.style.color      = isError ? '#ef4444' : '#16a34a';
+        el.style.fontWeight = 'bold';
+        el.classList.remove('hidden');
+    }
+
+    // FIX #6: batch upsert to avoid hitting Supabase 10MB body limit
+    const ETL_BATCH_SIZE = 500;
+    async function upsertInBatches(rows) {
+        let totalUpserted = 0;
+        for (let i = 0; i < rows.length; i += ETL_BATCH_SIZE) {
+            const batch = rows.slice(i, i + ETL_BATCH_SIZE);
+            const batchNum = Math.floor(i / ETL_BATCH_SIZE) + 1;
+            const totalBatches = Math.ceil(rows.length / ETL_BATCH_SIZE);
+            document.getElementById('etlSyncBtn').innerText = `Uploading batch ${batchNum}/${totalBatches}...`;
+            const { error } = await supabaseClient.rpc('import_and_merge_activity', { import_data: batch });
+            if (error) throw new Error(`Batch ${batchNum} failed: ${error.message}`);
+            totalUpserted += batch.length;
+        }
+        return totalUpserted;
+    }
+
+    async function runActivityETL() {
+        const masterFile     = document.getElementById('etlMaster').files[0];
+        const cprFile        = document.getElementById('etlCpr').files[0];
+        const attendanceFile = document.getElementById('etlAttendance').files[0];
+
+        if (!masterFile || !cprFile || !attendanceFile) {
+            showEtlStatus("Please select all 3 files.", true);
+            return;
+        }
+
+        // FIX #1: validate file extensions before doing any work
+        try {
+            validateFileExt(masterFile,     ['xlsx']);
+            validateFileExt(cprFile,        ['xlsx']);
+            validateFileExt(attendanceFile, ['csv']);
+        } catch (e) {
+            showEtlStatus(e.message, true);
+            return;
+        }
+
+        const btn = document.getElementById('etlSyncBtn');
+        btn.disabled  = true;
+        btn.innerText = "Parsing files...";
+        document.getElementById('etl-status').classList.add('hidden');
+
+        try {
+            // 1. Parse all three sources
+            const masterData            = await parseExcel(masterFile);
+            const cprData               = await parseCPR(cprFile);
+            const { data: attendanceData, errors: csvErrors } = await parseCSVFile(attendanceFile);
+
+            // 2. FIX #5: validate required columns exist in Activity Master
+            const masterCols = masterData.length > 0 ? Object.keys(masterData[0]) : [];
+            const hasActivityCol = masterCols.includes('Activity') || masterCols.includes('ActivityDisplay');
+            const hasGUI = masterCols.includes('GUI');
+            const hasAAP = masterCols.includes('AAP');
+            if (!hasActivityCol || !hasGUI || !hasAAP) {
+                throw new Error(
+                    `Activity Master is missing required columns. Found: [${masterCols.join(', ')}]. ` +
+                    `Expected: Activity (or ActivityDisplay), GUI, AAP. Is this the correct file?`
+                );
+            }
+
+            // FIX #5: validate required columns exist in Attendance CSV
+            const attendanceCols = attendanceData.length > 0 ? Object.keys(attendanceData[0]) : [];
+            const requiredAttendanceCols = ['ActivityDisplay','ActivityDateDisplay','Attendance','RegistrationDocumentNumber'];
+            const missingCols = requiredAttendanceCols.filter(c => !attendanceCols.includes(c));
+            if (missingCols.length > 0) {
+                throw new Error(`Attendance CSV is missing columns: ${missingCols.join(', ')}. Is this the correct file?`);
+            }
+
+            // 3. Build Activity Master lookup
+            const masterMap = new Map();
+            masterData.forEach(r => {
+                const act = (r.Activity || r.ActivityDisplay || "").trim();
+                if (act) {
+                    masterMap.set(act, {
+                        gui: String(r.GUI || '').trim().toLowerCase().startsWith('yes'),
+                        aap: String(r.AAP || '').trim().toLowerCase().startsWith('yes')
+                    });
+                }
+            });
+
+            // 4. Build CPR lookup
+            const cprMap = new Map();
+            cprData.forEach(r => {
+                const nric = String(r["UIN / NRIC"] || "").trim().toUpperCase();
+                if (nric) cprMap.set(nric, r["CFS (1-9)"] || "");
+            });
+
+            // 5. Transform and validate each row
+            let skippedNoAttendance = 0, skippedNoAAP = 0, skippedBadDate = 0, skippedNoNRIC = 0;
+            const rows = [];
+
+            for (const row of attendanceData) {
+                if (String(row.Attendance) !== "1") { skippedNoAttendance++; continue; }
+
+                const act = (row.ActivityDisplay || "").split('\n')[0].trim();
+                const master = masterMap.get(act);
+                if (!master || !master.aap) { skippedNoAAP++; continue; }
+
+                // FIX #3: skip rows with missing NRIC
+                const nric = (row.RegistrationDocumentNumber || "").trim().toUpperCase();
+                if (!nric) { skippedNoNRIC++; continue; }
+
+                // FIX #2: skip rows with unparseable dates
+                const isoDate = formatToISODate(row.ActivityDateDisplay);
+                if (!isoDate) { skippedBadDate++; continue; }
+
+                rows.push({
+                    activitydatedisplay:        isoDate,
+                    activitydisplay:            act,
+                    fullname:                   row.FullName   || "",
+                    age:                        sanitiseAge(row.Age), // FIX #4
+                    postalcode1:                row.PostalCode || "",
+                    gender:                     row.Gender     || "",
+                    registrationdocumentnumber: nric,
+                    gui:                        master.gui,
+                    cfs:                        cprMap.get(nric) || ""
+                });
+            }
+
+            if (rows.length === 0) {
+                let reason = "No valid rows found after filtering.";
+                if (skippedNoAAP > 0)   reason += ` ${skippedNoAAP} rows skipped (AAP filter).`;
+                if (skippedBadDate > 0) reason += ` ${skippedBadDate} rows skipped (bad date).`;
+                if (skippedNoNRIC > 0)  reason += ` ${skippedNoNRIC} rows skipped (missing NRIC).`;
+                showEtlStatus(reason, true);
+                return;
+            }
+
+            // 6. FIX #6: batch upsert
+            btn.innerText = "Uploading...";
+            const totalUpserted = await upsertInBatches(rows);
+
+            // Build summary including skipped row counts
+            let summary = `✓ ${totalUpserted} rows upserted successfully.`;
+            const skipped = [];
+            if (skippedNoAttendance > 0) skipped.push(`${skippedNoAttendance} absent`);
+            if (skippedNoAAP > 0)        skipped.push(`${skippedNoAAP} non-AAP`);
+            if (skippedNoNRIC > 0)       skipped.push(`${skippedNoNRIC} missing NRIC`);
+            if (skippedBadDate > 0)      skipped.push(`${skippedBadDate} bad date`);
+            if (csvErrors.length > 0)    skipped.push(`${csvErrors.length} CSV parse warnings`);
+            if (skipped.length > 0)      summary += ` Skipped: ${skipped.join(', ')}.`;
+            showEtlStatus(summary);
+            loadSyncMetadata();
+
+        } catch (err) {
+            console.error(err);
+            showEtlStatus(err.message, true);
+        } finally {
+            btn.disabled  = false;
+            btn.innerText = "Transform & Sync";
+        }
+    }
+
+    // ─────────────────────────────────────────────
+    //  ATTENDANCE REPORT
+    // ─────────────────────────────────────────────
+    let lastAttendanceData = null;
+    let lastAttendanceLabel = '';
+
+    async function loadActivityNames() {
+        const select = document.getElementById('attendance-activity-select');
+        if (!select) return;
+        try {
+            const { data, error } = await supabaseClient.rpc('get_activity_names');
+            if (error) throw error;
+            select.innerHTML = '<option value="" disabled selected>-- Choose an activity --</option>';
+            (data || []).forEach(row => {
+                const opt = document.createElement('option');
+                opt.value = row.activitydisplay;
+                opt.innerText = row.activitydisplay;
+                select.appendChild(opt);
+            });
+        } catch (err) {
+            console.error("Failed to load activity names:", err.message);
+            select.innerHTML = '<option value="" disabled selected>-- Failed to load --</option>';
+        }
+    }
+
+    async function runAttendanceReport() {
+        const btn          = document.getElementById('attendance-run-btn');
+        const exportBtn    = document.getElementById('attendance-export-btn');
+        const activityName = document.getElementById('attendance-activity-select').value;
+        const startM       = document.getElementById('attendance-start-month').value;
+        const endM         = document.getElementById('attendance-end-month').value;
+        const inBoundary   = document.getElementById('attendance-boundary-toggle').checked;
+        const resultBox    = document.getElementById('attendance-result-box');
+        const resultContainer = document.getElementById('attendance-result-container');
+
+        if (!activityName) return showMsg("Please select an activity.", "error");
+        if (!startM || !endM) return showMsg("Please select a date range.", "error");
+        if (startM > endM) return showMsg("Start month cannot be after end month.", "error");
+
+        const start_date = `${startM}-01`;
+        const endParts   = endM.split('-');
+        const lastDay    = new Date(endParts[0], endParts[1], 0).getDate();
+        const end_date   = `${endM}-${lastDay}`;
+
+        btn.innerText = "Running...";
+        btn.disabled  = true;
+        exportBtn.classList.add('hidden');
+        lastAttendanceData = null;
+        resultContainer.classList.remove('hidden');
+        resultBox.innerHTML = "Processing...";
+
+        try {
+            const { data, error } = await supabaseClient.rpc('get_activity_attendance_report', {
+                activity_name: activityName, start_date, end_date, in_boundary_only: inBoundary
+            });
+            if (error) throw error;
+
+            if (!data || data.length === 0) {
+                resultBox.innerHTML = "<p style='text-align:center'>No records found.</p>";
+            } else {
+                let html = `<table><thead><tr><th>Name</th><th>NRIC</th><th>Phone</th><th style="text-align:center;">Sessions</th></tr></thead><tbody>`;
+                data.forEach(row => {
+                    const badge = row.is_terminated ? ` <span style="color:#ef4444;font-size:0.75rem;font-weight:600;">(Terminated)</span>` : '';
+                    html += `<tr>
+                        <td>${sanitise(row.fullnamenative)}${badge}</td>
+                        <td>${sanitise(row.registrationdocumentnumber)}</td>
+                        <td>${sanitise(row.phone) || 'N/A'}</td>
+                        <td style="text-align:center;">${row.attendance_count}</td>
+                    </tr>`;
+                });
+                html += `</tbody></table>`;
+                resultBox.innerHTML = html;
+                lastAttendanceData  = data;
+                lastAttendanceLabel = `${activityName}_${startM}_to_${endM}${inBoundary ? '_InBoundary' : ''}`;
+                exportBtn.classList.remove('hidden');
+            }
+        } catch (err) {
+            console.error("Attendance report failed:", err);
+            showMsg(sanitise(err.message) || "An unexpected error occurred.", "error");
+            resultBox.innerHTML = "Error loading data.";
+        } finally {
+            btn.innerText = "Run Attendance Report";
+            btn.disabled  = false;
+        }
+    }
+
+    function exportAttendanceCSV() {
+        if (!lastAttendanceData || lastAttendanceData.length === 0) return;
+        const escape = (val) => {
+            const str = val === null || val === undefined ? '' : String(val);
+            return /[",\n\r]/.test(str) ? `"${str.replace(/"/g, '""')}"` : str;
+        };
+        const headers = ['fullnamenative','registrationdocumentnumber','phone','attendance_count','is_terminated'];
+        const display = ['Name','NRIC','Phone','Sessions','Terminated'];
+        const rows = [display.join(','), ...lastAttendanceData.map(row =>
+            headers.map(h => escape(h === 'is_terminated' ? (row[h] ? 'Yes' : 'No') : row[h])).join(',')
+        )];
+        const blob = new Blob([rows.join('\n')], { type: 'text/csv;charset=utf-8;' });
+        const url  = URL.createObjectURL(blob);
+        const safe = lastAttendanceLabel.replace(/[^a-zA-Z0-9\s_-]/g,'').trim().replace(/\s+/g,'_');
+        const link = document.createElement('a');
+        link.href = url; link.download = `Attendance_${safe}.csv`;
+        document.body.appendChild(link); link.click();
+        document.body.removeChild(link); URL.revokeObjectURL(url);
+    }
+
+    // ─────────────────────────────────────────────
+    //  INACTIVE MEMBERS REPORT
+    // ─────────────────────────────────────────────
+    let lastInactiveData  = null;
+    let lastInactiveLabel = '';
+
+    function getFYCutoffDate() {
+        const today = new Date();
+        const fyYear = today.getMonth() >= 3 ? today.getFullYear() : today.getFullYear() - 1;
+        return `${fyYear}-04-01`;
+    }
+
+    function toggleInactiveMode() {
+        const mode = document.getElementById('inactive-mode-select').value;
+        const monthsRow = document.getElementById('inactive-months-row');
+        if (mode === 'months') {
+            monthsRow.style.display = 'flex';
+            monthsRow.classList.remove('hidden');
+        } else {
+            monthsRow.style.display = 'none';
+        }
+    }
+
+    async function runInactiveReport() {
+        const mode = document.getElementById('inactive-mode-select').value;
+        if (mode === 'fy') {
+            await _runInactive(null, getFYCutoffDate());
+        } else {
+            const months = parseInt(document.getElementById('inactive-months-input').value);
+            if (!months || months < 1) return showMsg("Please enter a number of months (minimum 1).", "error");
+            await _runInactive(months, null);
+        }
+    }
+
+    async function _runInactive(months, cutoff) {
+        const btn         = document.getElementById('inactive-run-btn');
+        const exportBtn   = document.getElementById('inactive-export-btn');
+        const inBoundary  = document.getElementById('inactive-boundary-toggle').checked;
+        const resultBox   = document.getElementById('inactive-result-box');
+        const resultContainer = document.getElementById('inactive-result-container');
+
+        btn.innerText = "Running...";
+        btn.disabled  = true;
+        exportBtn.classList.add('hidden');
+        lastInactiveData = null;
+        resultContainer.classList.remove('hidden');
+        resultBox.innerHTML = "Processing...";
+
+        const params = { in_boundary_only: inBoundary };
+        if (cutoff) {
+            params.cutoff_date = cutoff;
+            lastInactiveLabel  = `Inactive_since_FY_${cutoff}${inBoundary ? '_InBoundary' : ''}`;
+        } else {
+            params.inactive_months = months;
+            lastInactiveLabel      = `Inactive_${months}months${inBoundary ? '_InBoundary' : ''}`;
+        }
+
+        try {
+            const { data, error } = await supabaseClient.rpc('get_inactive_members', params);
+            if (error) throw error;
+
+            if (!data || data.length === 0) {
+                resultBox.innerHTML = "<p style='text-align:center'>No inactive members found.</p>";
+            } else {
+                let html = `<div style="font-size:0.85rem;color:#64748b;margin-bottom:8px;">${data.length} member${data.length === 1 ? '' : 's'} found</div>`;
+                html += `<table><thead><tr><th>Name</th><th>NRIC</th><th>Phone</th><th style="text-align:center;">Last Activity</th><th style="text-align:center;">Total Sessions</th></tr></thead><tbody>`;
+                data.forEach(row => {
+                    html += `<tr>
+                        <td>${sanitise(row.fullnamenative)}</td>
+                        <td>${sanitise(row.registrationdocumentnumber)}</td>
+                        <td>${sanitise(row.phone) || 'N/A'}</td>
+                        <td style="text-align:center;">${row.last_activity_date ? sanitise(row.last_activity_date) : '<span style="color:#ef4444;">Never</span>'}</td>
+                        <td style="text-align:center;">${row.total_sessions}</td>
+                    </tr>`;
+                });
+                html += `</tbody></table>`;
+                resultBox.innerHTML = html;
+                lastInactiveData = data;
+                exportBtn.classList.remove('hidden');
+            }
+        } catch (err) {
+            console.error("Inactive report failed:", err);
+            showMsg(sanitise(err.message) || "An unexpected error occurred.", "error");
+            resultBox.innerHTML = "Error loading data.";
+        } finally {
+            btn.innerText = "Run Inactive Report";
+            btn.disabled  = false;
+        }
+    }
+
+    function exportInactiveCSV() {
+        if (!lastInactiveData || lastInactiveData.length === 0) return;
+        const escape = (val) => {
+            const str = val === null || val === undefined ? '' : String(val);
+            return /[",\n\r]/.test(str) ? `"${str.replace(/"/g, '""')}"` : str;
+        };
+        const headers = ['fullnamenative','registrationdocumentnumber','phone','last_activity_date','total_sessions'];
+        const display = ['Name','NRIC','Phone','Last Activity Date','Total Sessions'];
+        const rows = [display.join(','), ...lastInactiveData.map(row =>
+            headers.map(h => escape(row[h] ?? (h === 'last_activity_date' ? 'Never' : ''))).join(',')
+        )];
+        const blob = new Blob([rows.join('\n')], { type: 'text/csv;charset=utf-8;' });
+        const url  = URL.createObjectURL(blob);
+        const safe = lastInactiveLabel.replace(/[^a-zA-Z0-9\s_-]/g,'').trim().replace(/\s+/g,'_');
+        const link = document.createElement('a');
+        link.href = url; link.download = `${safe}.csv`;
+        document.body.appendChild(link); link.click();
+        document.body.removeChild(link); URL.revokeObjectURL(url);
+    }
+
+    // ───────── Residents import (Members tab, admin) ─────────
+    function parseDobToISO(v) {
+        const s = String(v || '').trim();
+        let y, m, d, match;
+        if ((match = s.match(/^(\d{1,2})-([A-Za-z]{3})-(\d{4})$/))) {
+            const idx = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'].indexOf(match[2].toLowerCase());
+            if (idx < 0) return '';
+            d = +match[1]; m = idx + 1; y = +match[3];
+        } else if ((match = s.match(/^(\d{4})-(\d{2})-(\d{2})$/))) {
+            y = +match[1]; m = +match[2]; d = +match[3];
+        } else { return ''; }
+        const dt = new Date(Date.UTC(y, m - 1, d));
+        if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d) return '';
+        return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    }
+
+    // Only the NRIC and a name are compulsory per row. Everything else is optional; an unreadable date of birth is sent blank.
+    function parseResidentsCSV(file) {
+        return new Promise((resolve, reject) => {
+            Papa.parse(file, {
+                header: true, skipEmptyLines: true,
+                transformHeader: h => String(h).replace(/^\uFEFF/, '').trim(),
+                complete(results) {
+                    const found = (results.meta && results.meta.fields) ? results.meta.fields : [];
+                    const missing = ['NRIC', 'MembershipStatus'].filter(c => !found.includes(c));   // the status decides who comes from the CSV
+                    // The English name is in FullName. NativeName (native-script name) is usually blank, so it is only a fallback.
+                    if (!found.includes('FullName') && !found.includes('NativeName')) missing.push('FullName');
+                    if (missing.length) {
+                        reject(new Error(`This CSV is missing required columns: ${missing.join(', ')}. Found: [${found.join(', ') || 'none'}]. Is this the correct file?`));
+                        return;
+                    }
+                    // One entry per NRIC; the last row wins (the database applies the same rule).
+                    const people = new Map();
+                    let validRows = 0, skippedNoId = 0;
+                    results.data.forEach(r => {
+                        const g = k => (r[k] !== undefined && r[k] !== null) ? String(r[k]).trim() : '';
+                        const nric = g('NRIC').toUpperCase();
+                        const name = g('FullName') || g('NativeName');
+                        if (!nric || !name) { skippedNoId++; return; }
+                        validRows++;
+                        people.set(nric, {
+                            membershipstatus: g('MembershipStatus'), nric, fullnamenative: name, dateofbirth: parseDobToISO(g('DOB')),
+                            gender: g('Gender'), homephone: g('HomePhone'), mobilephone: g('MobilePhone'),
+                            postalcode: g('PersonAddressPostalCode'), blockno: g('PersonAddressBlockNo'),
+                            storeyunit: g('PersonAddressStoreyUnit'), streetname: g('PersonAddressStreetName'),
+                            resideswithinserviceboundary: g('ResidesWithinServiceBoundary')      // Yes / No / blank
+                        });
+                    });
+                    const rows = [...people.values()];
+                    const st = r => r.membershipstatus.toLowerCase();
+                    const kept = rows.filter(r => ['pending', 'withdrawn', 'terminated'].includes(st(r)));
+                    const joined = rows.filter(r => st(r) === 'joined').length;
+                    resolve({
+                        rows, totalRows: results.data.length, merged: validRows - rows.length, skippedNoId,
+                        kept: kept.length, joined, other: rows.length - kept.length - joined,
+                        noDob: kept.filter(r => !r.dateofbirth).length,
+                        outside: kept.filter(r => /^(no|n|false)$/i.test(r.resideswithinserviceboundary)).length
+                    });
+                },
+                error: reject
+            });
+        });
+    }
+
+    function showImportResult(text, type) {
+        const el = document.getElementById('residents-import-result');
+        el.textContent = text;
+        el.className = `message ${type}`;
+        el.style.whiteSpace = 'pre-line';
+        el.style.textAlign = 'left';
+    }
+
+    async function runResidentsImport() {
+        const file = document.getElementById('csvResidents').files[0];
+        if (!file) return showMsg('Please select the residents CSV first.', 'error');
+        const btn = document.getElementById('residentsImportBtn');
+        btn.disabled = true;
+        try {
+            const p = await parseResidentsCSV(file);
+            if (p.rows.length === 0) throw new Error('No usable rows found (each row needs an NRIC and a name). Nothing was changed.');
+            let current = null;
+            try {
+                const { count } = await supabaseClient.from('residents').select('*', { count: 'exact', head: true });
+                if (typeof count === 'number') current = count;
+            } catch (e) { /* the count is only for the confirmation text */ }
+            const msg = '⚠️ Importing the Residents CSV will wipe the existing residents table and replace it with the contents of the new file. ' +
+                        'Registration records for past events are unaffected. Continue?' +
+                        `\n\nCurrent residents: ${current === null ? 'unknown' : current}` +
+                        `\nRows in file: ${p.totalRows}` +
+                        (p.merged ? `\nRepeated rows merged (same NRIC): ${p.merged}` : '') +
+                        (p.skippedNoId ? `\nSkipped (missing NRIC or name): ${p.skippedNoId}` : '') +
+                        `\n\nFrom the CSV: ${p.kept} people (Pending / Withdrawn / Terminated)` +
+                        (p.outside ? `\n   of whom marked outside the service boundary: ${p.outside}` : '') +
+                        (p.noDob ? `\n   without a date of birth: ${p.noDob}` : '') +
+                        `\nJoined people in the CSV: ${p.joined} - not used; Joined members come from the member records instead` +
+                        (p.other ? `\nOther status (skipped): ${p.other}` : '');
+            if (!window.confirm(msg)) { showMsg('Import cancelled. Nothing was changed.', 'success'); return; }
+            const { data, error } = await supabaseClient.rpc('import_residents', { import_data: p.rows });
+            if (error) throw error;
+            showMsg('Residents list replaced.', 'success');
+            showImportResult(typeof data === 'string' ? data : 'Residents list replaced.', 'success');
+            document.getElementById('csvResidents').value = '';
+            updateDropLabel('csvResidents', 'residentsFileDisplay');
+        } catch (err) {
+            console.error('Residents import failed:', err);
+            showMsg(err.message || 'Import failed. Nothing was changed.', 'error');
+            showImportResult(err.message || 'Import failed. Nothing was changed.', 'error');
+        } finally { btn.disabled = false; }
+    }
+
+    // ─────────────────────────────────────────────
+    //  MONTH INPUT COMPATIBILITY (Firefox desktop has no <input type="month">)
+    // ─────────────────────────────────────────────
+    function supportsMonthInput() {
+        const probe = document.createElement('input');
+        probe.setAttribute('type', 'month');
+        return probe.type === 'month';   // unsupported browsers fall back to 'text'
+    }
+
+    // Replaces an unsupported month input with Month + Year dropdowns.
+    // The original <input> stays in the DOM (type=hidden) holding "YYYY-MM",
+    // so all existing code reading .value keeps working unchanged.
+    function buildMonthSelects(input) {
+        const names = ['January','February','March','April','May','June',
+                       'July','August','September','October','November','December'];
+        const wrap = document.createElement('div');
+        wrap.style.cssText = 'display:flex;gap:6px;';
+
+        const monthSel = document.createElement('select');
+        monthSel.style.cssText = 'flex:1;min-width:0;padding-left:10px;padding-right:6px;';
+        monthSel.innerHTML = '<option value="">Month</option>' +
+            names.map((n, i) => `<option value="${String(i + 1).padStart(2, '0')}">${n}</option>`).join('');
+
+        const yearSel = document.createElement('select');
+        yearSel.style.cssText = 'flex:1;min-width:0;padding-left:10px;padding-right:6px;';
+        const thisYear = new Date().getFullYear();
+        let yearOpts = '<option value="">Year</option>';
+        for (let y = thisYear + 1; y >= thisYear - 6; y--) yearOpts += `<option value="${y}">${y}</option>`;
+        yearSel.innerHTML = yearOpts;
+
+        const sync = () => {
+            input.value = (monthSel.value && yearSel.value) ? `${yearSel.value}-${monthSel.value}` : '';
+            input.dispatchEvent(new Event('change'));
+        };
+        monthSel.addEventListener('change', sync);
+        yearSel.addEventListener('change', sync);
+
+        input.type = 'hidden';
+        input.parentNode.insertBefore(wrap, input);
+        wrap.appendChild(monthSel);
+        wrap.appendChild(yearSel);
+        input._monthSel = monthSel;
+        input._yearSel  = yearSel;
+    }
+
+    // Sets a month value on either a native or a fallback (select-based) field.
+    function setMonthValue(input, val) {
+        input.value = val;
+        if (input._monthSel && input._yearSel) {
+            const [y, m] = (val || '-').split('-');
+            input._yearSel.value  = y || '';
+            input._monthSel.value = m || '';
+        }
+    }
+
+    // Wires start/end pairs: builds fallbacks if needed and keeps end >= start.
+    function initMonthInputs() {
+        const nativeOk = supportsMonthInput();
+        [['start-month', 'end-month'], ['attendance-start-month', 'attendance-end-month']]
+            .forEach(([startId, endId]) => {
+                const startEl = document.getElementById(startId);
+                const endEl   = document.getElementById(endId);
+                if (!startEl || !endEl) return;
+                if (!nativeOk) { buildMonthSelects(startEl); buildMonthSelects(endEl); }
+                startEl.addEventListener('change', () => {
+                    endEl.min = startEl.value || '';
+                    if (startEl.value && endEl.value && endEl.value < startEl.value) {
+                        setMonthValue(endEl, startEl.value);
+                    }
+                });
+            });
+    }
+
+    // ─────────────────────────────────────────────
+    //  INIT
+    // ─────────────────────────────────────────────
+
+    // Reusable: shows the main app and loads role-based tabs.
+    // Called after normal login AND after first-time password setup.
+    async function loadSyncMetadata() {
+        try {
+            const { data, error } = await supabaseClient.rpc('get_sync_metadata');
+            if (error) throw error;
+            const fmt = (dateStr) => {
+                if (!dateStr) return 'Not yet synced';
+                const d = new Date(dateStr);
+                return d.toLocaleDateString('en-SG', { day: 'numeric', month: 'long', year: 'numeric' });
+            };
+            const members    = data?.find(r => r.key === 'members');
+            const activities = data?.find(r => r.key === 'activities');
+            document.getElementById('sync-members-date').innerText   = fmt(members?.last_sync);
+            document.getElementById('sync-activities-date').innerText = fmt(activities?.last_sync);
+        } catch (err) {
+            console.error("Failed to load sync metadata:", err.message);
+            document.getElementById('sync-members-date').innerText   = 'Unavailable';
+            document.getElementById('sync-activities-date').innerText = 'Unavailable';
+        }
+    }
+
+    async function proceedToMainApp(userId) {
+        document.getElementById('login-section').classList.add('hidden');
+        document.getElementById('reset-section').classList.add('hidden');
+        // Hide the set-password panel (shown for invite / recovery flows) and wipe the typed password
+        document.getElementById('password-update-section').classList.add('hidden');
+        document.getElementById('new-password').value = '';
+        document.getElementById('title').classList.add('hidden');
+        document.getElementById('main-app').classList.remove('hidden');
+        switchTab('search-section');
+        loadSyncMetadata(); // non-blocking - runs in background
+
+        try {
+            const { data: profile, error: profileError } = await supabaseClient
+                .from('profiles').select('role').eq('id', userId).single();
+
+            if (profileError) {
+                console.error("Could not load user profile:", profileError.message);
+            } else {
+                currentUserRole = profile?.role || null;
+                // Staff and admins can register people for events
+                if (currentUserRole === 'admin' || currentUserRole === 'staff') {
+                    document.getElementById('register-tab-btn').classList.remove('hidden');
+                }
+                // Admin-only tabs
+                if (currentUserRole === 'admin') {
+                    document.getElementById('activity-tab-btn').classList.remove('hidden');
+                    document.getElementById('admin-tab-btn').classList.remove('hidden');
+                    document.getElementById('etl-tab-btn').classList.remove('hidden');
+                    document.getElementById('events-tab-btn').classList.remove('hidden');
+                    await loadReports();
+                    await loadActivityNames();
+                }
+            }
+        } catch (err) {
+            console.error("Error during post-login initialization:", err);
+            showMsg("Some features may not have loaded correctly. Try refreshing the page.", "error");
+        }
+    }
+
+    window.onload = async () => {
+        initMonthInputs();
+        initEventUI();
+        resetIdleTimer(); // from auth-config.js
+
+        // FIX #9: handle token expiry and forced sign-out
+        supabaseClient.auth.onAuthStateChange((event) => {
+            if (event === "PASSWORD_RECOVERY") {
+                isRecovering = true;
+                showView('password-update-section');
+            }
+            // Redirect to login if session is lost while app is open
+            if (event === "SIGNED_OUT") {
+                document.getElementById('main-app').classList.add('hidden');
+                document.getElementById('title').classList.remove('hidden');
+                showView('login-section');
+            }
+        });
+
+        let session = null;
+        try {
+            const { data, error } = await supabaseClient.auth.getSession();
+            if (error) throw error;
+            session = data.session;
+        } catch (err) {
+            console.error("Failed to resolve session:", err);
+            showView('login-section');
+            return; // never proceed to DB calls without a resolved session
+        }
+
+        setTimeout(async () => {
+            if (isRecovering) return;
+
+            if (session?.user?.id) {
+                // Check has_set_password BEFORE showing any app content.
+                // Covers both the PASSWORD_RECOVERY flow and the invite-link
+                // (SIGNED_IN) flow, which Supabase does not flag as recovery.
+                const { data: profile, error: profileError } = await supabaseClient
+                    .from('profiles')
+                    .select('has_set_password')
+                    .eq('id', session.user.id)
+                    .single();
+
+                if (profileError) {
+                    console.error("Could not verify password setup status:", profileError.message);
+                    showMsg("Could not verify account status. Please contact your admin.", "error");
+                    showView('login-section');
+                    return;
+                }
+
+                // Fail-closed: anything other than an explicit true (false, NULL, missing)
+                // sends the user to set a password before any app content loads.
+                if (profile?.has_set_password !== true) {
+                    // Block all app content until a real password is set
+                    isRecovering = true;
+                    showView('password-update-section');
+                    return;
+                }
+
+                await proceedToMainApp(session.user.id);
+            } else {
+                showView('login-section');
+            }
+        }, 150);
+    };
+</script>
+<script src="js/events-registration.js?v=2026-12-19"></script>
+</body>
+</html>

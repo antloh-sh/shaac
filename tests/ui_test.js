@@ -3,6 +3,17 @@ const fs = require('fs');
 const PAGE = process.env.PAGE || '/mnt/user-data/outputs/index.html';
 const html = fs.readFileSync(PAGE, 'utf8');
 const papaSrc = fs.readFileSync('/tmp/t/node_modules/papaparse/papaparse.min.js', 'utf8');
+const path = require('path');
+const pageDir = path.dirname(PAGE);
+// Load local scripts in their original order; keep excluding remote CDN scripts and auth-config.js.
+const localScripts = [];
+html.replace(/<script[^>]*\ssrc=["']([^"']+)["'][^>]*><\/script>/g, (m, src) => {
+  if (/^(https?:)?\/\//.test(src)) return m;            // remote CDN scripts stay excluded
+  const clean = src.split(/[?#]/)[0];                     // strip query string / fragment
+  if (clean === 'auth-config.js') return m;               // auth stubbed in beforeParse
+  try { localScripts.push(fs.readFileSync(path.resolve(pageDir, clean), 'utf8')); } catch (e) {}
+  return m;
+});
 const pageHtml = html.replace(/<script[^>]*\ssrc=[^>]*><\/script>/g, '');
 const wait = ms => new Promise(r => setTimeout(r, ms));
 const sgDay = off => new Date(Date.now() + off * 86400000).toLocaleDateString('en-CA', { timeZone: 'Asia/Singapore' });
@@ -49,7 +60,7 @@ async function makePage(role) {
   const dom = new JSDOM(pageHtml, { runScripts: 'dangerously', url: 'https://antloh-sh.github.io/shaac/', pretendToBeVisual: true, virtualConsole: vc,
     beforeParse(w) { w.supabaseClient = supabaseClient; w.resetIdleTimer = () => {}; w.signOut = async () => {};
       w.confirm = t => { confirms.push(t); return w.__confirmAnswer !== false; }; w.prompt = () => ''; w.URL.createObjectURL = b => { w.__blob = b; return 'blob:x'; }; w.URL.revokeObjectURL = () => {};
-      w.HTMLAnchorElement.prototype.click = function () { downloads.push({ name: this.download }); }; w.eval(papaSrc); } });
+      w.HTMLAnchorElement.prototype.click = function () { downloads.push({ name: this.download }); }; w.eval(papaSrc); localScripts.forEach(s => w.eval(s)); } });
   const w = dom.window; await wait(700);
   w.showMsg = (text, type) => msgs.push({ text, type });
   const $ = id => w.document.getElementById(id);
@@ -355,7 +366,7 @@ async function makePage(role) {
 
   // =============== NRIC FUNCTION vs the real library ===============
   const lib = require('/tmp/t/node_modules/singapore-nric'); const NRIC = lib.NRIC || lib.default || lib;
-  const src = html.match(/function isValidNRIC\(nric\) \{[\s\S]*?\n    \}\n/)[0]; const isValid = new Function(src + '; return isValidNRIC;')();
+  const isValid = p.w.isValidNRIC;   // the real extracted function, loaded from js/events-registration.js
   const libValid = x => { try { return new NRIC(x).isValid; } catch { return false; } };
   let agree = 0, total = 0; for (const pre of 'STFGM') for (let i = 0; i < 800; i++) { const d = String(Math.floor(Math.random() * 1e7)).padStart(7, '0'); for (const l of 'ABCDEFGHIJKLMNOPQRSTUVWXYZ') { total++; if (isValid(pre + d + l) === libValid(pre + d + l)) agree++; } }
   chk(`isValidNRIC agrees with the real library on all ${total} inputs`, agree === total, `${agree}/${total}`);
