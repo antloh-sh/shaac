@@ -836,7 +836,7 @@
                 );
             }
 
-            // 3. FIX #5: validate required columns exist in Attendance CSV
+            // FIX #5: validate required columns exist in Attendance CSV
             const attendanceCols = attendanceData.length > 0 ? Object.keys(attendanceData[0]) : [];
             const requiredAttendanceCols = ['ActivityDisplay','ActivityDateDisplay','Attendance','RegistrationDocumentNumber'];
             const missingCols = requiredAttendanceCols.filter(c => !attendanceCols.includes(c));
