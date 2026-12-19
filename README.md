@@ -184,16 +184,29 @@ A Supabase Edge Function (`birthday-notifier`) emails the admin a list of **Join
 
 | Path | Description |
 | :--- | :--- |
-| `index.html` | The whole app: markup, styles and client logic (auth, search, registration, events, reports, imports) |
-| `auth-config.js` | Supabase client setup (project URL and publishable key), session storage, idle timer, sign-out |
+| Path | Description |
+| :--- | :--- |
+| `index.html` | App page markup and tab/panel structure; loads the CSS and JavaScript modules |
+| `auth-config.js` | Supabase client setup (project URL and publishable key), session storage, idle timer and sign-out |
+| `css/styles.css` | Application styles |
+| `js/auth.js` | Sign-in, password setup/reset, session and authentication flow |
+| `js/core.js` | Shared state, utilities, common UI helpers and member data helpers |
+| `js/events-registration.js` | Event registration, registration list and related workflows |
+| `js/reports.js` | Activity, attendance and inactive-member reports and CSV exports |
+| `js/members-sync.js` | Member and family data import/synchronisation |
+| `js/activities-etl.js` | Activity master, CPR and attendance transformation and import |
+| `js/member-search.js` | Member search and member detail panels |
+| `js/init.js` | Shared initialisation and startup wiring |
 | `reports.json` | Report definitions shown in the Activity Reports dropdown |
-| `event_registration.sql` | One re-runnable migration for the Events and Registration module (see below) |
-| `tests/` | Automated SQL and page checks, with their own README |
+| `event_registration.sql` | Re-runnable migration for the Events and Registration module (see below) |
+| `tests/` | Automated SQL and simulated-browser checks, with setup notes in `tests/README.md` |
 | `README.md` | This file |
 
-Deployment: GitHub Pages, served from the repository root. Push to the published branch and wait for Pages to rebuild. The repository is public, so it must never contain keys, real member data or CSV exports.
+The app is plain HTML, CSS and JavaScript; there is no build step or bundler. JavaScript is split into classic browser scripts, loaded in dependency order by `index.html`. Keep the script references and their order in sync with the files in `js/`.
 
-`auth-config.js` contains only the project URL and the **publishable** key, which is designed to be public. The service-role key must never be committed; it lives only in Supabase (Edge Function secrets and the cron job).
+Deployment: GitHub Pages serves the repository root from the `main` branch. Changes to the page or any referenced CSS/JavaScript file must be committed to `main`; wait for the Pages workflow to complete before checking the live app. For development, work on a separate branch created from `main`, test the branch version, then open a pull request for review before merging.
+
+The repository is public, so it must never contain secrets, real member data or CSV exports. `auth-config.js` contains only the project URL and the **publishable** key, which is designed to be public. The service-role key must never be committed; it lives only in Supabase (Edge Function secrets and the cron job).
 
 ---
 
@@ -270,9 +283,11 @@ Accepted by design:
 ## Operations runbook
 
 **Deploy a change**
-1. Run any SQL first, in the Supabase SQL Editor. The files are written to be re-runnable.
-2. Then publish `index.html` (and any other changed files). When a change touches both, do the two close together: the old page calling a changed function, or the new page calling a missing one, will fail.
-3. Walk through the checklist for the change.
+1. Develop on a separate branch created from `main`. Keep changes focused and review the actual diff before merging.
+2. If the change requires SQL, apply and verify the database change in the appropriate environment before publishing frontend code. Do not make production database changes without approval.
+3. Commit all changed files, including `index.html`, `css/styles.css` and/or the relevant `js/*.js` modules. The app has no build step; GitHub Pages serves these files directly from the repository root on `main`.
+4. Open a pull request to `main`, review and test the branch version, then merge only after approval.
+5. Confirm the GitHub Pages workflow completes successfully for the merge commit, then smoke-test the live app. A successful Pages deployment confirms publication, not that every app workflow has been tested.
 
 **Invite a new staff member**
 1. Supabase > Authentication > Users > Invite user.
@@ -329,7 +344,7 @@ ORDER BY u.created_at DESC;
 
 ## Tests
 
-`tests/` holds automated checks for the SQL (run against a scratch Postgres) and for the page (run against a simulated browser with a mocked Supabase). See `tests/README.md` for setup and the current state. Run them before publishing any change.
+`tests/` contains SQL smoke checks (run against a scratch Postgres) and a simulated-browser UI suite (jsdom with mocked Supabase). See `tests/README.md` for setup, coverage and known portability limitations. The current scripts contain machine-specific paths and depend on a real residents CSV that must remain outside the public repository; they are not yet portable as-is to a clean Windows environment. Do not treat the UI suite as passed unless it has actually been run successfully. Always finish with a manual browser smoke test.
 
 ---
 
