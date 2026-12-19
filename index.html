@@ -624,7 +624,214 @@
                 <div id="nok-list-${sanitise(member.registrationdocumentnumber)}" class="nok-container hidden"></div>
                 <div id="household-list-${sanitise(member.registrationdocumentnumber)}" class="nok-container hidden" style="border-color:#6366f1;"></div>
                 <div id="activities-list-${sanitise(member.registrationdocumentnumber)}" class="nok-container hidden" style="border-color:#0ea5e9;"></div>
-            </div>`).join('...skipped.noBoundary > 0) skipNotes.push(`${skipped.noBoundary} missing boundary status`);
+            </div>`).join('');
+    }
+
+    async function fetchNOK(regNo) {
+        const container = document.getElementById(`nok-list-${regNo}`);
+        if (!container.classList.contains('hidden')) { container.classList.add('hidden'); return; }
+        container.classList.remove('hidden');
+        container.innerHTML = "Loading NOK...";
+        const { data, error } = await supabaseClient.rpc('get_member_nok', { reg_no: regNo });
+        // FIX #9 surface NOK fetch errors rather than silently showing nothing
+        if (error) { container.innerHTML = `<p style="color:#ef4444;">Error: ${sanitise(error.message)}</p>`; return; }
+        if (!data || data.length === 0) { container.innerHTML = "<p>No NOK found.</p>"; return; }
+        container.innerHTML = `<div style="font-weight:bold;color:#3b82f6;">Family Contacts:</div>` +
+            data.map(nok => `
+                <div style="font-size:1rem;padding:8px 0;border-bottom:1px solid #eee;">
+                    <strong>${sanitise(nok.familymembername)}</strong> (${sanitise(nok.relationshiptofollowiltcmasterlist) || 'N/A'})<br>
+                    Mobile: ${sanitise(nok.mobilephone) || 'N/A'}
+                </div>`).join('');
+    }
+
+    function calcAge(dobStr) {
+        if (!dobStr) return 'N/A';
+        const dob = new Date(dobStr);
+        if (isNaN(dob.getTime())) return 'N/A';
+        const today = new Date();
+        let age = today.getFullYear() - dob.getFullYear();
+        const hasNotHadBirthdayYet = (today.getMonth() < dob.getMonth()) ||
+            (today.getMonth() === dob.getMonth() && today.getDate() < dob.getDate());
+        if (hasNotHadBirthdayYet) age--;
+        return age;
+    }
+
+    async function fetchMemberActivities(regNo) {
+        const container = document.getElementById(`activities-list-${regNo}`);
+        if (!container.classList.contains('hidden')) { container.classList.add('hidden'); return; }
+        container.classList.remove('hidden');
+        container.innerHTML = "Loading activities...";
+        const { data, error } = await supabaseClient.rpc('get_member_activities', { reg_no: regNo });
+        if (error) { container.innerHTML = `<p style="color:#ef4444;">Error: ${sanitise(error.message)}</p>`; return; }
+        if (!data || data.length === 0) { container.innerHTML = "<p>No activities found.</p>"; return; }
+        container.innerHTML = `<div style="font-weight:bold;color:#0ea5e9;">🏃 Activities (${data.length}):</div>` +
+            data.map(a => `
+                <div style="font-size:1rem;padding:8px 0;border-bottom:1px solid #eee;">
+                    ${sanitise(a.activitydatedisplay)} &nbsp;·&nbsp; ${sanitise(a.activitydisplay)}
+                </div>`).join('');
+    }
+
+    async function fetchHousehold(regNo) {
+        const container = document.getElementById(`household-list-${regNo}`);
+        if (!container.classList.contains('hidden')) { container.classList.add('hidden'); return; }
+        container.classList.remove('hidden');
+        container.innerHTML = "Loading household members...";
+        const { data, error } = await supabaseClient.rpc('get_household_members', { reg_no: regNo });
+        if (error) { container.innerHTML = `<p style="color:#ef4444;">Error: ${sanitise(error.message)}</p>`; return; }
+        if (!data || data.length === 0) { container.innerHTML = "<p>No other household members found.</p>"; return; }
+        container.innerHTML = `<div style="font-weight:bold;color:#6366f1;">🏠 Household Members:</div>` +
+            data.map(h => `
+                <div style="font-size:1rem;padding:8px 0;border-bottom:1px solid #eee;">
+                    <strong>${sanitise(h.fullnamenative)}</strong>
+                    ${h.currentmembershipstatus === 'Terminated' ? `<span style="color:#ef4444;font-weight:600;font-size:0.8rem;"> (Terminated)</span>` : ''}<br>
+                    Gender: ${sanitise(h.gender) || 'N/A'} &nbsp;·&nbsp; Age: ${calcAge(h.dateofbirth)} &nbsp;·&nbsp; DOB: ${sanitise(h.dateofbirth) || 'N/A'}<br>
+                    Tel: ${sanitise(h.phone) || 'N/A'}
+                </div>`).join('');
+    }
+
+    // ─────────────────────────────────────────────
+    //  ADMIN – MEMBERS DATABASE SYNC
+    // ─────────────────────────────────────────────
+    const etlConfig = {
+        membership: {
+            rpc: 'import_and_merge_members',
+            mapping: {
+                'RegistrationDocumentNumber':        'registrationdocumentnumber',
+                'FullNameNative':                    'fullnamenative',
+                'ToAddressAs':                       'toaddressas',
+                'DateOfBirth':                       'dateofbirth',
+                'Gender':                            'gender',
+                'Phone':                             'phone',
+                'ResidesWithinServiceBoundaryStr':   'resideswithinserviceboundarystr',
+                'FullAddress':                       'fulladdress',
+                'CurrentMembershipStatus':           'currentmembershipstatus'
+            }
+        },
+        family: {
+            rpc: 'import_and_merge_family',
+            mapping: {
+                'Patient_NRIC_Fin_Passport_No___':                     'patientnricfinpassportno',
+                'Family_Member_Name__':                                 'familymembername',
+                'Relationship____To_follow_ILTC_Master_List_':         'relationshiptofollowiltcmasterlist',
+                'Home_Phone':                                          'homephone',
+                'Mobile_Phone':                                        'mobilephone'
+            }
+        }
+    };
+
+    function parseAndTransform(file, setup) {
+        return new Promise((resolve, reject) => {
+            Papa.parse(file, {
+                header: true, skipEmptyLines: true,
+                complete(results) {
+                    // FIX #7: surface PapaParse row-level errors
+                    if (results.errors && results.errors.length > 0) {
+                        const sample = results.errors.slice(0, 3).map(e => `Row ${e.row}: ${e.message}`).join('; ');
+                        console.warn("CSV parse warnings:", results.errors);
+                        // Non-fatal: warn but continue with successfully parsed rows
+                        showMsg(`CSV parse warnings (${results.errors.length} rows affected): ${sample}`, "error");
+                    }
+
+                    // FIX #10: validate required columns exist before transforming.
+                    // Without this, picking the wrong file silently produces all-empty
+                    // rows and the sync still reports "Successful".
+                    const foundCols = (results.meta && results.meta.fields)
+                        ? results.meta.fields
+                        : (results.data.length > 0 ? Object.keys(results.data[0]) : []);
+                    const requiredCols = Object.keys(setup.mapping);
+                    const missingCols = requiredCols.filter(c => !foundCols.includes(c));
+                    if (missingCols.length > 0) {
+                        reject(new Error(
+                            `This CSV is missing required columns: ${missingCols.join(', ')}. ` +
+                            `Found: [${foundCols.join(', ') || 'none'}]. Is this the correct file?`
+                        ));
+                        return;
+                    }
+
+                    const checkBoundary = requiredCols.includes('ResidesWithinServiceBoundaryStr');
+                    const checkDOB      = requiredCols.includes('DateOfBirth');
+
+                    let skippedNoBoundary = 0;
+                    let skippedBadDOB     = 0;
+                    const transformed = [];
+
+                    results.data.forEach(row => {
+                        let r = {};
+                        let skipRow = false;
+
+                        for (let k in setup.mapping) {
+                            let v = (row[k] !== undefined && row[k] !== null) ? String(row[k]).trim() : '';
+
+                            // FIX #11: a missing boundary value must not silently become
+                            // "false" — that miscodes an unknown status as "out of boundary",
+                            // which can wrongly exclude a senior from in-boundary reports.
+                            // Skip the row instead and report it, rather than guessing.
+                            if (k === 'ResidesWithinServiceBoundaryStr') {
+                                if (v === '') {
+                                    skippedNoBoundary++;
+                                    skipRow = true;
+                                } else {
+                                    v = v.toLowerCase() === 'yes' ? 'true' : 'false';
+                                }
+                            }
+
+                            // FIX #12: a missing/unparseable date of birth previously got sent
+                            // through as-is and would fail the *entire* batch insert at the
+                            // database layer (one bad row blocking everyone else's sync).
+                            // Skip just that row instead.
+                            if (k === 'DateOfBirth') {
+                                if (v === '') {
+                                    skippedBadDOB++;
+                                    skipRow = true;
+                                } else if (v.includes('-')) {
+                                    const d = new Date(v);
+                                    if (!isNaN(d)) {
+                                        v = d.toISOString().split('T')[0];
+                                    } else {
+                                        skippedBadDOB++;
+                                        skipRow = true;
+                                    }
+                                }
+                            }
+
+                            r[setup.mapping[k]] = v;
+                        }
+
+                        if (!skipRow) transformed.push(r);
+                    });
+
+                    resolve({
+                        rows: transformed,
+                        skipped: {
+                            noBoundary: checkBoundary ? skippedNoBoundary : 0,
+                            badDOB:     checkDOB ? skippedBadDOB : 0
+                        }
+                    });
+                },
+                error: reject
+            });
+        });
+    }
+
+    async function runRPCImportBoth() {
+        const membershipFile = document.getElementById('csvMembership').files[0];
+        const familyFile     = document.getElementById('csvFamily').files[0];
+        if (!membershipFile && !familyFile) return showMsg("Please select at least one file.", "error");
+
+        document.getElementById('importBtn').disabled = true;
+        showMsg("Syncing with database...", "success");
+
+        try {
+            const results = [];
+            if (membershipFile) {
+                const { rows, skipped } = await parseAndTransform(membershipFile, etlConfig.membership);
+                if (rows.length === 0) throw new Error("Member Details CSV appears empty after parsing (or every row was skipped — check warnings below).");
+                const { error } = await supabaseClient.rpc(etlConfig.membership.rpc, { import_data: rows });
+                if (error) throw new Error(`Member Details: ${error.message}`);
+
+                let summary = `Member Details ✓ (${rows.length} synced)`;
+                const skipNotes = [];
+                if (skipped.noBoundary > 0) skipNotes.push(`${skipped.noBoundary} missing boundary status`);
                 if (skipped.badDOB > 0)     skipNotes.push(`${skipped.badDOB} missing/invalid date of birth`);
                 if (skipNotes.length > 0)   summary += ` — skipped: ${skipNotes.join(', ')}`;
                 results.push(summary);
@@ -1200,6 +1407,5 @@
     };
 </script>
 <script src="js/events-registration.js?v=2026-12-19"></script>
-<script src="js/reports.js?v=2026-12-19"></script>
 </body>
 </html>
