@@ -1,4 +1,4 @@
-//  ACTIVITY REPORTS
+    //  ACTIVITY REPORTS
     // ─────────────────────────────────────────────
     async function loadReports() {
         const select = document.getElementById('report-select');
@@ -7,109 +7,274 @@
             if (!response.ok) throw new Error(`HTTP ${response.status} loading reports.json`);
             const data = await response.json();
             const reports = data.reports || data;
-            if (!Array.isArray(reports) || reports.length === 0) throw new Error("Invalid reports.json format");
-            
-            select.innerHTML = '<option value="" disabled selected>-- Choose a report --</option>';
-            reports.forEach(r => {
+            if (!Array.isArray(reports) || reports.length === 0) throw new Error("reports.json is empty or malformed");
+
+            reports.forEach(report => {
                 const opt = document.createElement('option');
-                opt.value = r.id;
-                opt.innerText = r.name;
+                opt.value     = report.id;
+                opt.innerText = report.name;
                 select.appendChild(opt);
             });
-            document.getElementById('data-coverage').innerText = 'Select a report and date range';
+            select.disabled = false;
         } catch (err) {
-            console.error("Failed to load reports:", err.message);
-            select.innerHTML = '<option value="" disabled selected>-- Failed to load --</option>';
-            document.getElementById('data-coverage').innerText = 'Error loading report definitions';
+            console.error("Failed to load reports.json:", err);
+            showMsg(`Could not load report list: ${err.message}`, "error");
+            select.disabled = true;
+            const runBtn = document.getElementById('run-btn');
+            if (runBtn) runBtn.disabled = true;
         }
     }
 
     async function runReport() {
-        const btn = document.getElementById('run-btn');
-        const exportBtn = document.getElementById('export-btn');
-        const reportId = document.getElementById('report-select').value;
-        const startM = document.getElementById('start-month').value;
-        const endM = document.getElementById('end-month').value;
+        const btn       = document.getElementById('run-btn');
+        const reportRPC = document.getElementById('report-select').value;
+        const startM    = document.getElementById('start-month').value;
+        const endM      = document.getElementById('end-month').value;
         const resultBox = document.getElementById('result-box');
         const resultContainer = document.getElementById('result-container');
 
-        if (!reportId) return showMsg("Please select a report.", "error");
-        if (!startM || !endM) return showMsg("Please select a date range.", "error");
-        if (startM > endM) return showMsg("Start month cannot be after end month.", "error");
+        if (!reportRPC || !startM || !endM) {
+            showMsg("Please select a report and date range", "error");
+            return;
+        }
+
+        if (startM > endM) {
+            showMsg("Start month cannot be after end month", "error");
+            return;
+        }
 
         const start_date = `${startM}-01`;
-        const endParts = endM.split('-');
-        const lastDay = new Date(endParts[0], endParts[1], 0).getDate();
-        const end_date = `${endM}-${lastDay}`;
+        const endParts   = endM.split('-');
+        const lastDay    = new Date(endParts[0], endParts[1], 0).getDate();
+        const end_date   = `${endM}-${lastDay}`;
 
-        btn.innerText = "Running...";
-        btn.disabled = true;
-        exportBtn.classList.add('hidden');
-        lastReportData = null;
+        btn.innerText    = "Calculating...";
+        btn.disabled     = true;
         resultContainer.classList.remove('hidden');
         resultBox.innerHTML = "Processing...";
+        document.getElementById('data-coverage').innerText = `${startM} → ${endM}`;
+
+        // Remove any existing export button and header
+        const existingExportBtn = document.getElementById('export-csv-btn');
+        if (existingExportBtn) existingExportBtn.remove();
+        const existingHeader = document.getElementById('results-header');
+        if (existingHeader) existingHeader.remove();
+
+        const { data: { session } } = await supabaseClient.auth.getSession();
+        if (!session) {
+            showMsg("Your session has expired. Please log in again.", "error");
+            resultBox.innerHTML = "Session expired.";
+            btn.innerText = "Execute Query";
+            btn.disabled  = false;
+            return;
+        }
 
         try {
-            const { data, error } = await supabaseClient.rpc('get_activity_report', {
-                report_id: reportId, start_date, end_date
-            });
+            const { data, error } = await supabaseClient.rpc(reportRPC, { start_date, end_date });
             if (error) throw error;
 
-            if (!data || data.length === 0) {
-                resultBox.innerHTML = "<p style='text-align:center'>No records found.</p>";
-                document.getElementById('data-coverage').innerText = 'No data for this period';
-            } else {
-                let html = `<table><thead><tr>`;
-                const headers = Object.keys(data[0]);
-                headers.forEach(h => {
-                    html += `<th>${sanitise(h.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase()))}</th>`;
-                });
-                html += `</tr></thead><tbody>`;
-                data.forEach(row => {
-                    html += `<tr>`;
-                    headers.forEach(h => {
-                        html += `<td>${sanitise(row[h] ?? '')}</td>`;
+            // Create results header with export button
+            const headerDiv = document.createElement('div');
+            headerDiv.id = 'results-header';
+            headerDiv.style.cssText = 'display: flex; justify-content: space-between; align-items: center; margin: 16px 0 12px 0; padding: 12px 16px; background: #f8fafc; border-radius: 8px; border: 1px solid #e2e8f0;';
+            
+            const rowCountSpan = document.createElement('span');
+            rowCountSpan.style.cssText = 'font-weight: 600; color: #475569;';
+            
+            const exportBtn = document.createElement('button');
+            exportBtn.id = 'export-csv-btn';
+            exportBtn.innerText = '📥 Download CSV';
+            exportBtn.style.cssText = 'background: #3b82f6; color: white; border: none; border-radius: 6px; padding: 8px 20px; font-weight: 600; cursor: pointer; font-size: 0.9rem; transition: opacity 0.2s;';
+            exportBtn.onmouseover = () => exportBtn.style.opacity = '0.85';
+            exportBtn.onmouseout = () => exportBtn.style.opacity = '1';
+            exportBtn.onclick = exportReportToCSV;
+            
+            headerDiv.appendChild(rowCountSpan);
+            headerDiv.appendChild(exportBtn);
+            
+            // Insert header before result box
+            resultContainer.insertBefore(headerDiv, resultBox);
+
+            if (Array.isArray(data)) {
+                if (data.length === 0) {
+                    resultBox.innerHTML = "<p style='text-align:center'>No records found.</p>";
+                    rowCountSpan.innerText = '📊 0 rows';
+                    exportBtn.disabled = true;
+                    exportBtn.style.opacity = '0.5';
+                    exportBtn.title = 'No data to export';
+                } else {
+                    rowCountSpan.innerText = `📊 ${data.length.toLocaleString()} rows`;
+                    
+                    // Store the original column names for CSV export
+                    const originalHeaders = Object.keys(data[0]);
+                    // Store them on the result box for the export function to access
+                    resultBox.dataset.headers = JSON.stringify(originalHeaders);
+                    
+                    // Display with formatted headers (spaces, uppercase for readability)
+                    const displayHeaders = originalHeaders.map(h => h.replace(/_/g,' ').toUpperCase());
+                    let html = `<table><thead><tr>${displayHeaders.map(h => `<th>${sanitise(h)}</th>`).join('')}</tr></thead><tbody>`;
+                    data.forEach(row => {
+                        html += `<tr>${originalHeaders.map(h => `<td>${sanitise(row[h]) ?? '-'}</td>`).join('')}</tr>`;
                     });
-                    html += `</tr>`;
-                });
-                html += `</tbody></table>`;
-                resultBox.innerHTML = html;
-                lastReportData = data;
-                lastReportLabel = `${reportId}_${startM}_to_${endM}`;
-                exportBtn.classList.remove('hidden');
+                    html += `</tbody></table>`;
+                    resultBox.innerHTML = html;
+                    
+                    // Enable export button
+                    exportBtn.disabled = false;
+                    exportBtn.style.opacity = '1';
+                }
+            } else {
+                // Handle single-number reports (non-array results)
+                resultBox.innerHTML = `<span class="big-number">${data ?? 0}</span>`;
+                rowCountSpan.innerText = '📊 Result';
+                exportBtn.disabled = false;
+                exportBtn.style.opacity = '1';
                 
-                const reportName = document.getElementById('report-select').options[document.getElementById('report-select').selectedIndex].text;
-                document.getElementById('data-coverage').innerText = `Showing: ${reportName} (${startM} to ${endM})`;
+                // For single numbers, handle export differently
+                exportBtn.onclick = () => {
+                    const val = data ?? 0;
+                    const csvContent = '\uFEFFResult\n' + val;
+                    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+                    const link = document.createElement('a');
+                    const url = URL.createObjectURL(blob);
+                    link.href = url;
+                    link.download = `${reportRPC}_${startM}_to_${endM}.csv`;
+                    document.body.appendChild(link);
+                    link.click();
+                    document.body.removeChild(link);
+                    URL.revokeObjectURL(url);
+                    showMsg('✅ CSV exported successfully', 'success');
+                };
             }
         } catch (err) {
-            console.error("Report failed:", err);
-            showMsg(sanitise(err.message) || "An unexpected error occurred.", "error");
-            resultBox.innerHTML = "Error loading data.";
-            document.getElementById('data-coverage').innerText = 'Error loading data';
+            console.error("Report RPC failed:", err);
+
+            const isPermissionError =
+                err?.code === '42501' ||
+                err?.code === 'PGRST301' ||
+                /permission denied|JWT|not authorized/i.test(err?.message || '');
+
+            if (isPermissionError) {
+                showMsg("You don't have permission to run this report, or your session expired. Please refresh and log in again.", "error");
+                resultBox.innerHTML = "Access denied.";
+            } else {
+                showMsg(err.message || "An unexpected error occurred while running this report.", "error");
+                resultBox.innerHTML = "Error loading data.";
+            }
         } finally {
             btn.innerText = "Execute Query";
-            btn.disabled = false;
+            btn.disabled  = false;
         }
     }
 
+    // ─────────────────────────────────────────────
+    //  EXPORT REPORT TO CSV
+    // ─────────────────────────────────────────────
     function exportReportToCSV() {
-        if (!lastReportData || lastReportData.length === 0) return;
-        const escape = (val) => {
-            const str = val === null || val === undefined ? '' : String(val);
-            return /[",\n\r]/.test(str) ? `"${str.replace(/"/g, '""')}"` : str;
-        };
-        const headers = Object.keys(lastReportData[0]);
-        const display = headers.map(h => h.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase()));
-        const rows = [display.join(','), ...lastReportData.map(row =>
-            headers.map(h => escape(row[h])).join(',')
-        )];
-        const blob = new Blob([rows.join('\n')], { type: 'text/csv;charset=utf-8;' });
-        const url = URL.createObjectURL(blob);
-        const safe = lastReportLabel.replace(/[^a-zA-Z0-9\s_-]/g, '').trim().replace(/\s+/g, '_');
-        const link = document.createElement('a');
-        link.href = url; link.download = `Report_${safe}.csv`;
-        document.body.appendChild(link); link.click();
-        document.body.removeChild(link); URL.revokeObjectURL(url);
+        const resultBox = document.getElementById('result-box');
+        const reportSelect = document.getElementById('report-select');
+        const startM = document.getElementById('start-month').value;
+        const endM = document.getElementById('end-month').value;
+        const exportBtn = document.getElementById('export-csv-btn');
+        
+        // Check if there's data to export
+        const table = resultBox.querySelector('table');
+        if (!table) {
+            showMsg("No data to export. Please run a report first.", "error");
+            return;
+        }
+        
+        // Get the original column names stored during report generation
+        let originalHeaders = [];
+        try {
+            originalHeaders = JSON.parse(resultBox.dataset.headers || '[]');
+        } catch (e) {
+            // Fallback: try to extract from thead
+            const thead = table.querySelector('thead');
+            if (thead) {
+                const headerCells = thead.querySelectorAll('th');
+                headerCells.forEach(th => {
+                    // Convert display header back to original format (lowercase, underscores)
+                    const displayHeader = th.innerText.trim();
+                    originalHeaders.push(displayHeader.toLowerCase().replace(/ /g, '_'));
+                });
+            }
+        }
+        
+        // If no original headers found, use display headers
+        if (originalHeaders.length === 0) {
+            const thead = table.querySelector('thead');
+            if (thead) {
+                const headerCells = thead.querySelectorAll('th');
+                headerCells.forEach(th => {
+                    originalHeaders.push(th.innerText.trim());
+                });
+            }
+        }
+        
+        // Get report name for filename
+        const reportName = reportSelect.options[reportSelect.selectedIndex]?.text || 'report';
+        const filename = `${reportName.replace(/\s+/g, '_')}_${startM}_to_${endM}.csv`;
+        
+        // Show processing state
+        const originalText = exportBtn.innerText;
+        exportBtn.disabled = true;
+        exportBtn.innerText = "⏳ Generating...";
+        
+        // Use setTimeout to allow UI to update before heavy processing
+        setTimeout(() => {
+            try {
+                // Extract data from table
+                const rows = [];
+                
+                // Get data from tbody
+                const tbody = table.querySelector('tbody');
+                if (tbody) {
+                    const dataRows = tbody.querySelectorAll('tr');
+                    dataRows.forEach(tr => {
+                        const rowData = [];
+                        const cells = tr.querySelectorAll('td');
+                        cells.forEach(td => rowData.push(td.innerText.trim()));
+                        rows.push(rowData);
+                    });
+                }
+                
+                // Build CSV content
+                let csvContent = '';
+                
+                // Add BOM for UTF-8 (helps Excel)
+                csvContent += '\uFEFF';
+                
+                // Add headers - use original column names (lowercase, underscores)
+                if (originalHeaders.length > 0) {
+                    csvContent += originalHeaders.map(h => `"${h.replace(/"/g, '""')}"`).join(',') + '\n';
+                }
+                
+                // Add data rows
+                rows.forEach(row => {
+                    csvContent += row.map(cell => `"${cell.replace(/"/g, '""')}"`).join(',') + '\n';
+                });
+                
+                // Create download
+                const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+                const link = document.createElement('a');
+                const url = URL.createObjectURL(blob);
+                link.href = url;
+                link.download = filename;
+                document.body.appendChild(link);
+                link.click();
+                document.body.removeChild(link);
+                URL.revokeObjectURL(url);
+                
+                showMsg(`✅ CSV exported: ${filename} (${rows.length.toLocaleString()} rows)`, "success");
+            } catch (error) {
+                console.error("Export failed:", error);
+                showMsg(`Export failed: ${error.message}`, "error");
+            } finally {
+                exportBtn.disabled = false;
+                exportBtn.innerText = originalText;
+            }
+        }, 100);
     }
 
     // ─────────────────────────────────────────────
@@ -327,3 +492,4 @@
         document.body.appendChild(link); link.click();
         document.body.removeChild(link); URL.revokeObjectURL(url);
     }
+
