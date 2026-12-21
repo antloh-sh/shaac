@@ -5,14 +5,14 @@ const html = fs.readFileSync(PAGE, 'utf8');
 const papaSrc = fs.readFileSync('/tmp/t/node_modules/papaparse/papaparse.min.js', 'utf8');
 const path = require('path');
 const pageDir = path.dirname(PAGE);
-// Load local scripts in their original order; keep excluding remote CDN scripts and auth-config.js.
+// Collect local scripts in their actual index.html loading order; exclude remote CDN scripts and auth-config.js.
 const localScripts = [];
 html.replace(/<script[^>]*\ssrc=["']([^"']+)["'][^>]*><\/script>/g, (m, src) => {
   if (/^(https?:)?\/\//.test(src)) return m;            // remote CDN scripts stay excluded
   const clean = src.split(/[?#]/)[0];                     // strip query string / fragment
   if (clean === 'auth-config.js') return m;               // auth stubbed in beforeParse
   const abs = path.resolve(pageDir, clean);
-  try { localScripts.push(fs.readFileSync(abs, 'utf8')); }
+  try { localScripts.push({ clean, code: fs.readFileSync(abs, 'utf8') }); }
   catch (e) { console.error(`HARNESS ERROR: could not load local script "${clean}" from ${abs}: ${e.message}`); process.exit(2); }
   return m;
 });
@@ -41,6 +41,14 @@ const M_NODOB  = { nric: 'S3333333C', fullnamenative: 'NO DOB PERSON', dateofbir
 const M_ALREADY = { nric: 'S1111111A', fullnamenative: 'ALREADY REGISTERED', dateofbirth: '1950-05-01', gender: 'Male', mobilephone: null, homephone: null, postalcode: '222222', fulladdress: 'same', is_in_boundary: true, membershipstatus: 'Joined' };
 const OUTSIDER = { nric: 'S9999999Z', fullnamenative: 'FAR AWAY', dateofbirth: '1949-09-09', gender: 'Female', mobilephone: '98765432', homephone: null, postalcode: '999999', fulladdress: 'far', is_in_boundary: false, membershipstatus: 'Pending', householdid: null };
 
+function appendClassicScript(doc, code, label) {
+  const el = doc.createElement('script');
+  el.type = 'text/javascript';
+  el.setAttribute('data-source', label);
+  el.textContent = code;
+  (doc.head || doc.documentElement).appendChild(el);
+}
+
 async function makePage(role) {
   const calls = [], msgs = [], downloads = [], handlers = {}, logs = [], confirms = [];
   const base = { data: null, error: null };
@@ -62,7 +70,9 @@ async function makePage(role) {
   const dom = new JSDOM(pageHtml, { runScripts: 'dangerously', url: 'https://antloh-sh.github.io/shaac/', pretendToBeVisual: true, virtualConsole: vc,
     beforeParse(w) { w.supabaseClient = supabaseClient; w.resetIdleTimer = () => {}; w.signOut = async () => {};
       w.confirm = t => { confirms.push(t); return w.__confirmAnswer !== false; }; w.prompt = () => ''; w.URL.createObjectURL = b => { w.__blob = b; return 'blob:x'; }; w.URL.revokeObjectURL = () => {};
-      w.HTMLAnchorElement.prototype.click = function () { downloads.push({ name: this.download }); }; w.eval(papaSrc); localScripts.forEach(s => w.eval(s)); } });
+      w.HTMLAnchorElement.prototype.click = function () { downloads.push({ name: this.download }); };
+      appendClassicScript(w.document, papaSrc, 'papaparse.min.js');
+      localScripts.forEach(s => appendClassicScript(w.document, s.code, s.clean)); } });
   const w = dom.window; await wait(700);
   w.showMsg = (text, type) => msgs.push({ text, type });
   const $ = id => w.document.getElementById(id);
