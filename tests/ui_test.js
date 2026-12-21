@@ -42,11 +42,15 @@ const M_ALREADY = { nric: 'S1111111A', fullnamenative: 'ALREADY REGISTERED', dat
 const OUTSIDER = { nric: 'S9999999Z', fullnamenative: 'FAR AWAY', dateofbirth: '1949-09-09', gender: 'Female', mobilephone: '98765432', homephone: null, postalcode: '999999', fulladdress: 'far', is_in_boundary: false, membershipstatus: 'Pending', householdid: null };
 
 function appendClassicScript(doc, code, label) {
+  const parent = doc.body || doc.head || doc.documentElement;
+  if (!parent) {
+    throw new Error(`HARNESS ERROR: no valid parent element available to inject "${label}"`);
+  }
   const el = doc.createElement('script');
   el.type = 'text/javascript';
   el.setAttribute('data-source', label);
   el.textContent = code;
-  (doc.head || doc.documentElement).appendChild(el);
+  parent.appendChild(el);
 }
 
 async function makePage(role) {
@@ -70,10 +74,11 @@ async function makePage(role) {
   const dom = new JSDOM(pageHtml, { runScripts: 'dangerously', url: 'https://antloh-sh.github.io/shaac/', pretendToBeVisual: true, virtualConsole: vc,
     beforeParse(w) { w.supabaseClient = supabaseClient; w.resetIdleTimer = () => {}; w.signOut = async () => {};
       w.confirm = t => { confirms.push(t); return w.__confirmAnswer !== false; }; w.prompt = () => ''; w.URL.createObjectURL = b => { w.__blob = b; return 'blob:x'; }; w.URL.revokeObjectURL = () => {};
-      w.HTMLAnchorElement.prototype.click = function () { downloads.push({ name: this.download }); };
-      appendClassicScript(w.document, papaSrc, 'papaparse.min.js');
-      localScripts.forEach(s => appendClassicScript(w.document, s.code, s.clean)); } });
-  const w = dom.window; await wait(700);
+      w.HTMLAnchorElement.prototype.click = function () { downloads.push({ name: this.download }); }; } });
+  const w = dom.window;
+  appendClassicScript(w.document, papaSrc, 'papaparse.min.js');
+  localScripts.forEach(s => appendClassicScript(w.document, s.code, s.clean));
+  await wait(700);
   w.showMsg = (text, type) => msgs.push({ text, type });
   const $ = id => w.document.getElementById(id);
   const set = (id, v) => { $(id).value = v; };
@@ -297,7 +302,7 @@ async function makePage(role) {
   p.w.eval('eventsAdminCache = ' + JSON.stringify([{ ...EV_BND, registration_closes_at: '2026-12-31T02:30:00Z' }])); p.w.editEvent(EV_BND.id);
   chk('edit: radio and closing time come back (UTC shown as SGT 10:30)', p.$('ev-boundary-in').checked && p.$('ev-closes').value === '2026-12-31T10:30', p.$('ev-closes').value);
   await p.w.saveEvent();
-  chk('edit: saving without touching them re-sends the same values', p.callsOf('upsert_event')[2].params.p_registration_closes_at === '2026-12-31T02:30:00.000Z' && p.callsOf('upsert_event')[2].params.p_in_boundary_only === true && p.callsOf('upsert_event')[2].params.p_id === EV_BND.id);
+  chk('edit: saving without touching them re-sends the same values', p.callsOf('upsert_event')[2].params.p_registration_closes_at === '2026-12-31T02:30:00Z' && p.callsOf('upsert_event')[2].params.p_in_boundary_only === true && p.callsOf('upsert_event')[2].params.p_id === EV_BND.id);
   p.w.eval('eventsAdminCache = ' + JSON.stringify([EV1])); p.w.editEvent(EV1.id);
   chk('edit an event with no closing date: field empty, radio "Open to all"', p.$('ev-closes').value === '' && p.$('ev-boundary-all').checked);
   p.w.resetEventForm();
