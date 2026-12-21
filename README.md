@@ -72,7 +72,7 @@ What the form checks:
 - **Capacity.** Registering several people at once asks for confirmation if the event would go over capacity; some will then be waitlisted.
 
 What happens next:
-- One person: "&lt;Name&gt; registered." or "&lt;Name&gt; added to the waitlist."
+- One person: "<Name> registered." or "<Name> added to the waitlist."
 - Several people: one summary, for example "Registered: A. Added to the waitlist: B. Skipped (already registered): C."
 - A person already registered for the event gets a prompt to **View**, **Update details** or **Cancel registration**.
 - After registering, the page opens the **Registrations** sub-tab.
@@ -184,9 +184,7 @@ A Supabase Edge Function (`birthday-notifier`) emails the admin a list of **Join
 
 | Path | Description |
 | :--- | :--- |
-| Path | Description |
-| :--- | :--- |
-| `index.html` | App page markup and tab/panel structure; loads the CSS and JavaScript modules |
+| `index.html` | App page markup and tab/panel structure; loads the CSS and classic JavaScript modules |
 | `auth-config.js` | Supabase client setup (project URL and publishable key), session storage, idle timer and sign-out |
 | `css/styles.css` | Application styles |
 | `js/auth.js` | Sign-in, password setup/reset, session and authentication flow |
@@ -196,6 +194,7 @@ A Supabase Edge Function (`birthday-notifier`) emails the admin a list of **Join
 | `js/members-sync.js` | Member and family data import/synchronisation |
 | `js/activities-etl.js` | Activity master, CPR and attendance transformation and import |
 | `js/member-search.js` | Member search and member detail panels |
+| `js/residents-import.js` | Residents CSV parsing, confirmation summary and import RPC workflow |
 | `js/init.js` | Shared initialisation and startup wiring |
 | `reports.json` | Report definitions shown in the Activity Reports dropdown |
 | `event_registration.sql` | Re-runnable migration for the Events and Registration module (see below) |
@@ -204,7 +203,7 @@ A Supabase Edge Function (`birthday-notifier`) emails the admin a list of **Join
 
 The app is plain HTML, CSS and JavaScript; there is no build step or bundler. JavaScript is split into classic browser scripts, loaded in dependency order by `index.html`. Keep the script references and their order in sync with the files in `js/`.
 
-Deployment: GitHub Pages serves the repository root from the `main` branch. Changes to the page or any referenced CSS/JavaScript file must be committed to `main`; wait for the Pages workflow to complete before checking the live app. For development, work on a separate branch created from `main`, test the branch version, then open a pull request for review before merging.
+Deployment: GitHub Pages deploys from the `main` branch. Develop on a focused branch created from `main`, test and review the branch changes, then open a pull request to merge approved changes into `main`. Confirm the GitHub Pages workflow triggered by the update to `main` succeeds, then perform a live smoke test against the deployed app.
 
 The repository is public, so it must never contain secrets, real member data or CSV exports. `auth-config.js` contains only the project URL and the **publishable** key, which is designed to be public. The service-role key must never be committed; it lives only in Supabase (Edge Function secrets and the cron job).
 
@@ -283,11 +282,11 @@ Accepted by design:
 ## Operations runbook
 
 **Deploy a change**
-1. Develop on a separate branch created from `main`. Keep changes focused and review the actual diff before merging.
+1. Develop on a focused branch created from `main`. Keep changes focused and test/review the branch diff before merging.
 2. If the change requires SQL, apply and verify the database change in the appropriate environment before publishing frontend code. Do not make production database changes without approval.
-3. Commit all changed files, including `index.html`, `css/styles.css` and/or the relevant `js/*.js` modules. The app has no build step; GitHub Pages serves these files directly from the repository root on `main`.
-4. Open a pull request to `main`, review and test the branch version, then merge only after approval.
-5. Confirm the GitHub Pages workflow completes successfully for the merge commit, then smoke-test the live app. A successful Pages deployment confirms publication, not that every app workflow has been tested.
+3. Commit all changed files on the branch, including `index.html`, `css/styles.css` and/or the relevant `js/*.js` modules. The app has no build step; GitHub Pages deploys from `main`.
+4. Open a pull request into `main`, complete review, and merge only after approval.
+5. Confirm the GitHub Pages workflow triggered by the merge to `main` completes successfully, then perform a live smoke test on the app. A successful Pages deployment confirms publication, not that every app workflow has been tested.
 
 **Invite a new staff member**
 1. Supabase > Authentication > Users > Invite user.
