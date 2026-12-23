@@ -10,6 +10,7 @@
     let nricWasAutofilled  = false;   // true only while the NRIC came from a resident search result
     let editingRegId       = null;
     let editingEventId     = null;
+    let editingEventOrig   = null;    // Stage 1: snapshot of event when opened for editing
     let regSelectedEventId = null;
     let regEventsCache     = [];
     let regListCache       = [];
@@ -115,8 +116,13 @@
     }
     function evNotify(text, type) { showMsg(text, type); notifyInline('ev-feedback', text, type); }
     function friendlyError(msg) {
-        if (msg === 'EVENT_ENDED')     return 'this event has already taken place';
-        if (msg === 'EVENT_NOT_FOUND') return 'this event is no longer available';
+        if (msg === 'EVENT_ENDED')         return 'this event has already taken place';
+        if (msg === 'EVENT_NOT_FOUND')     return 'this event is no longer available';
+        if (msg === 'REGISTRATION_CLOSED') return 'registration for this event has closed';
+        if (msg === 'CAPACITY_REDUCTION_BELOW_REGISTERED') return 'new capacity cannot be lower than current registered count';
+        if (msg === 'REASON_REQUIRED')     return 'a reason is required for this change';
+        if (msg === 'EVENT_FULL')          return 'event is already at full capacity';
+        if (msg === 'NOT_FIRST_WAITLISTED') return 'only the first waitlisted member in FIFO order can be promoted';
         return msg || 'something went wrong';
     }
 
@@ -161,6 +167,17 @@
             const modal = document.getElementById('resident-search-modal');
             if (e.key === 'Escape' && modal && !modal.classList.contains('hidden')) closeResidentModal();
         });
+
+        // Stage 1: live impact-review updates when editing an event
+        ['ev-description', 'ev-date', 'ev-start', 'ev-end', 'ev-venue', 'ev-closes', 'ev-capacity'].forEach(id => {
+            const el = document.getElementById(id);
+            if (el) {
+                el.addEventListener('input', refreshEventImpactReview);
+                el.addEventListener('change', refreshEventImpactReview);
+            }
+        });
+        const evUnlim = document.getElementById('ev-unlimited');
+        if (evUnlim) evUnlim.addEventListener('change', refreshEventImpactReview);
     }
 
     // ───────── Registration tab: sub-tabs ─────────
@@ -522,10 +539,9 @@
             contact: m.mobilephone || m.homephone || null, postal: m.postalcode || null }));
         const many = members.length > 1;
 
-        // Registration closed? Staff may still go ahead.
+        // Stage 1: Registration closed cannot be bypassed in browser
         if (regClosedAlready(ev)) {
-            const when = `${fmtSGT(ev.registration_closes_at)} SGT`;
-            if (!window.confirm(`Registration for this event closed on ${when}. Do you want to register ${many ? 'these ' + members.length + ' people' : 'this person'} anyway?`)) return;
+            return regNotify(`Registration for this event closed on ${fmtSGT(ev.registration_closes_at)} SGT.`, 'error');
         }
         // Bulk registration that would overfill the event
         if (many && ev.max_capacity < UNLIMITED_CAPACITY && ev.registered_count + members.length > ev.max_capacity) {
@@ -543,8 +559,9 @@
                 const { data, error } = await callFor(members[0]);
                 if (error) {
                     if (error.message === 'DUPLICATE_REGISTRATION') { showDuplicatePanel(error.details, error.hint, fullname); return; }
-                    if (error.message === 'EVENT_ENDED')     throw new Error('This event has already taken place.');
-                    if (error.message === 'EVENT_NOT_FOUND') throw new Error('This event is no longer available. Please refresh the list.');
+                    if (error.message === 'REGISTRATION_CLOSED') throw new Error('Registration for this event has closed.');
+                    if (error.message === 'EVENT_ENDED')         throw new Error('This event has already taken place.');
+                    if (error.message === 'EVENT_NOT_FOUND')     throw new Error('This event is no longer available. Please refresh the list.');
                     throw error;
                 }
                 resetRegistrationForm();
@@ -689,9 +706,7 @@
         if (!window.confirm('Promote this person from the waitlist to Registered?')) return;
         const { data, error } = await supabaseClient.rpc('promote_waitlisted_member', { p_reg_id: id });
         if (error) return regNotify(error.message, 'error');
-        regNotify(data && data.over_capacity
-            ? 'Promoted to Registered. Note: the event is now over its capacity.'
-            : 'Promoted to Registered.', 'success');
+        regNotify('Promoted to Registered.', 'success');
         await loadRegistrationEvents();
     }
 
@@ -723,51 +738,157 @@
         document.getElementById('ev-capacity').classList.toggle('hidden', document.getElementById('ev-unlimited').checked);
     }
     function resetEventForm() {
-        ['ev-description', 'ev-date', 'ev-start', 'ev-end', 'ev-venue', 'ev-note', 'ev-capacity', 'ev-closes']
-            .forEach(id => { document.getElementById(id).value = ''; });
+        ['ev-description', 'ev-date', 'ev-start', 'ev-end', 'ev-venue', 'ev-note', 'ev-capacity', 'ev-closes', 'ev-change-reason']
+            .forEach(id => { const el = document.getElementById(id); if (el) el.value = ''; });
         document.getElementById('ev-unlimited').checked = true;
         document.getElementById('ev-boundary-all').checked = true;
+        const confirmCb = document.getElementById('ev-impact-confirm');
+        if (confirmCb) confirmCb.checked = false;
+        const panel = document.getElementById('ev-impact-panel');
+        if (panel) panel.classList.add('hidden');
         toggleCapacityInput();
         renderSuitableCheckboxes([]);
         editingEventId = null;
+        editingEventOrig = null;
         document.getElementById('ev-form-title').textContent = 'New event';
         document.getElementById('ev-save-btn').textContent = 'Save event';
         document.getElementById('ev-cancel-edit-btn').classList.add('hidden');
         document.getElementById('ev-feedback').classList.add('hidden');
     }
 
-    async function saveEvent() {
+    function getProposedEventValues() {
         const description = document.getElementById('ev-description').value.trim();
         const date  = document.getElementById('ev-date').value;
         const start = document.getElementById('ev-start').value;
         const end   = document.getElementById('ev-end').value;
         const venue = document.getElementById('ev-venue').value.trim();
+        let capacity = UNLIMITED_CAPACITY;
+        if (!document.getElementById('ev-unlimited').checked) {
+            capacity = parseInt(document.getElementById('ev-capacity').value, 10);
+        }
+        const closesIso = sgtInputToIso(document.getElementById('ev-closes').value);
+        const note = document.getElementById('ev-note').value.trim() || null;
+        const inBoundaryOnly = document.getElementById('ev-boundary-in').checked;
+        return { description, date, start, end, venue, capacity, closesIso, note, inBoundaryOnly };
+    }
+
+    function computeProtectedChanges(orig, prop) {
+        if (!orig) return { hasProtected: false, changes: [] };
+        const origStart = fmtTime(orig.start_time);
+        const origEnd   = fmtTime(orig.end_time);
+        const origCloses = orig.registration_closes_at ? new Date(orig.registration_closes_at).toISOString() : null;
+        const propCloses = (prop.closesIso && prop.closesIso !== undefined) ? new Date(prop.closesIso).toISOString() : null;
+        const changes = [];
+        if (orig.event_date !== prop.date || origStart !== prop.start || origEnd !== prop.end) {
+            changes.push({
+                field: 'Date / Time',
+                oldText: `${fmtEventDate(orig.event_date)} ${origStart}-${origEnd}`,
+                newText: `${fmtEventDate(prop.date)} ${prop.start}-${prop.end}`
+            });
+        }
+        if ((orig.venue || '') !== (prop.venue || '')) {
+            changes.push({
+                field: 'Venue',
+                oldText: orig.venue || '(none)',
+                newText: prop.venue || '(none)'
+            });
+        }
+        if (origCloses !== propCloses) {
+            changes.push({
+                field: 'Registration closing time',
+                oldText: origCloses ? `${fmtSGT(origCloses)} SGT` : 'No closing date',
+                newText: propCloses ? `${fmtSGT(propCloses)} SGT` : 'No closing date'
+            });
+        }
+        return { hasProtected: changes.length > 0, changes };
+    }
+
+    function refreshEventImpactReview() {
+        const panel = document.getElementById('ev-impact-panel');
+        const summary = document.getElementById('ev-impact-summary');
+        if (!panel || !summary) return;
+        if (!editingEventId || !editingEventOrig || !editingEventOrig.registration_started_at) {
+            panel.classList.add('hidden');
+            return;
+        }
+        const prop = getProposedEventValues();
+        const { hasProtected, changes } = computeProtectedChanges(editingEventOrig, prop);
+        const capChanged = Number.isInteger(prop.capacity) && prop.capacity !== editingEventOrig.max_capacity;
+        if (!hasProtected && !capChanged) {
+            panel.classList.add('hidden');
+            return;
+        }
+        const lines = [
+            `<div><strong>Event:</strong> ${sanitise(editingEventOrig.description)}</div>`,
+            `<div><strong>Current counts:</strong> ${sanitise(String(editingEventOrig.registered_count || 0))} Registered · ${sanitise(String(editingEventOrig.waitlisted_count || 0))} Waitlisted</div>`
+        ];
+        changes.forEach(c => {
+            lines.push(`<div><strong>${sanitise(c.field)}:</strong> ${sanitise(c.oldText)} → <strong>${sanitise(c.newText)}</strong></div>`);
+        });
+        if (capChanged) {
+            const oldCap = editingEventOrig.max_capacity >= UNLIMITED_CAPACITY ? 'Unlimited' : String(editingEventOrig.max_capacity);
+            const newCap = prop.capacity >= UNLIMITED_CAPACITY ? 'Unlimited' : String(prop.capacity);
+            lines.push(`<div><strong>Capacity:</strong> ${sanitise(oldCap)} → <strong>${sanitise(newCap)}</strong></div>`);
+        }
+        summary.innerHTML = lines.join('');
+        panel.classList.toggle('hidden', !hasProtected);
+    }
+
+    async function saveEvent() {
+        const prop = getProposedEventValues();
+        const { description, date, start, end, venue, closesIso, note, inBoundaryOnly } = prop;
+        let capacity = prop.capacity;
         if (!description) return evNotify('Description is required.', 'error');
         if (!date)  return evNotify('Date is required.', 'error');
         if (!start || !end) return evNotify('Start and end times are required.', 'error');
         if (end <= start)   return evNotify('End time must be after the start time.', 'error');
         if (!venue) return evNotify('Venue is required.', 'error');
-        let capacity = UNLIMITED_CAPACITY;
         if (!document.getElementById('ev-unlimited').checked) {
             capacity = parseInt(document.getElementById('ev-capacity').value, 10);
             if (!Number.isInteger(capacity) || capacity < 1 || capacity >= UNLIMITED_CAPACITY) {
                 return evNotify('Capacity must be a whole number from 1 to 998 (or tick Unlimited).', 'error');
             }
+        } else {
+            capacity = UNLIMITED_CAPACITY;
+        }
+        // Stage 1: Frontend capacity reduction check against current Registered count
+        if (editingEventId && editingEventOrig && capacity < UNLIMITED_CAPACITY) {
+            const regCount = Number(editingEventOrig.registered_count || 0);
+            if (capacity < regCount) {
+                return evNotify(
+                    `Cannot reduce capacity to ${capacity}: there are currently ${regCount} Registered attendees (minimum permitted capacity: ${regCount}). Existing registrations are not cancelled.`,
+                    'error'
+                );
+            }
         }
         // The closing time is typed in Singapore time and stored as a UTC timestamp
-        const closesIso = sgtInputToIso(document.getElementById('ev-closes').value);
         if (closesIso === undefined) return evNotify('The registration closing time is not valid.', 'error');
+
+        let reason = null;
+        if (editingEventId && editingEventOrig && editingEventOrig.registration_started_at) {
+            const { hasProtected } = computeProtectedChanges(editingEventOrig, { ...prop, capacity });
+            if (hasProtected) {
+                refreshEventImpactReview();
+                const confirmCb = document.getElementById('ev-impact-confirm');
+                reason = (document.getElementById('ev-change-reason').value || '').trim();
+                if (!reason) return evNotify('A reason is required when changing date/time, venue, or registration closing time after registration has started.', 'error');
+                if (!confirmCb || !confirmCb.checked) return evNotify('Please confirm the impact review before saving protected changes.', 'error');
+            }
+        }
+
         const suitable = [...document.querySelectorAll('.ev-suitable-cb')].filter(cb => cb.checked).map(cb => cb.value);
         const btn = document.getElementById('ev-save-btn');
         btn.disabled = true;
         try {
-            const { error } = await supabaseClient.rpc('upsert_event', {
+            const payload = {
                 p_id: editingEventId, p_description: description, p_event_date: date, p_start_time: start, p_end_time: end,
                 p_venue: venue, p_suitable_for: suitable.length ? suitable : null,
-                p_note: document.getElementById('ev-note').value.trim() || null, p_max_capacity: capacity,
-                p_in_boundary_only: document.getElementById('ev-boundary-in').checked,
+                p_note: note, p_max_capacity: capacity,
+                p_in_boundary_only: inBoundaryOnly,
                 p_registration_closes_at: closesIso
-            });
+            };
+            if (editingEventId) payload.p_reason = reason;
+            const { error } = await supabaseClient.rpc('upsert_event', payload);
             if (error) throw error;
             const wasEdit = !!editingEventId;
             resetEventForm();
@@ -775,7 +896,7 @@
             await loadEventsAdmin();
         } catch (err) {
             console.error('Save event failed:', err);
-            evNotify(err.message || 'Could not save the event.', 'error');
+            evNotify(friendlyError(err.message) || 'Could not save the event.', 'error');
         } finally { btn.disabled = false; }
     }
 
@@ -806,6 +927,7 @@
         const ev = eventsAdminCache.find(e => e.id === id);
         if (!ev) return;
         editingEventId = id;
+        editingEventOrig = Object.assign({}, ev);
         document.getElementById('ev-description').value = ev.description || '';
         document.getElementById('ev-date').value  = ev.event_date || '';
         document.getElementById('ev-start').value = fmtTime(ev.start_time);
@@ -818,7 +940,12 @@
         toggleCapacityInput();
         document.getElementById(ev.in_boundary_only ? 'ev-boundary-in' : 'ev-boundary-all').checked = true;
         document.getElementById('ev-closes').value = isoToSgtInput(ev.registration_closes_at);
+        const reasonEl = document.getElementById('ev-change-reason');
+        if (reasonEl) reasonEl.value = '';
+        const confirmEl = document.getElementById('ev-impact-confirm');
+        if (confirmEl) confirmEl.checked = false;
         renderSuitableCheckboxes(ev.suitable_for || []);
+        refreshEventImpactReview();
         document.getElementById('ev-form-title').textContent = 'Edit event';
         document.getElementById('ev-save-btn').textContent = 'Save changes';
         document.getElementById('ev-cancel-edit-btn').classList.remove('hidden');
@@ -835,4 +962,3 @@
         evNotify('Event removed.', 'success');
         await loadEventsAdmin();
     }
-
