@@ -342,7 +342,7 @@
 
         <!-- ── TAB: Events (admin only) ── -->
         <div id="events-section" class="hidden">
-            <h3>🎉 Events</h3>
+            <h3>🎉 Events Management</h3>
             <div class="panel">
                 <h4 id="ev-form-title" style="margin:0 0 6px;">New event</h4>
                 <label>Description</label>
@@ -378,6 +378,19 @@
                     <label for="ev-unlimited" style="margin:0;text-transform:none;letter-spacing:0;font-size:0.95rem;cursor:pointer;">Unlimited</label>
                 </div>
                 <input type="number" id="ev-capacity" min="1" max="998" placeholder="Maximum number of attendees" class="hidden">
+
+                <!-- Stage 1: Impact Review & Reason Panel (shown only when editing an event with registration_started_at and protected changes) -->
+                <div id="ev-impact-panel" class="message warn hidden" style="text-align:left;margin-top:12px;">
+                    <div style="font-weight:700;margin-bottom:6px;">⚠️ Impact Review — Protected Event Changes</div>
+                    <div id="ev-impact-summary" style="font-size:0.9rem;font-weight:400;margin-bottom:10px;"></div>
+                    <label for="ev-change-reason" style="margin-top:4px;">Reason for change (required)</label>
+                    <textarea id="ev-change-reason" rows="2" maxlength="500" placeholder="Enter reason for updating date/time, venue, or closing time"></textarea>
+                    <label style="display:flex;align-items:center;gap:8px;margin:6px 0 0;text-transform:none;letter-spacing:0;font-size:0.92rem;font-weight:600;color:#1c1c1c;cursor:pointer;">
+                        <input type="checkbox" id="ev-impact-confirm" style="width:auto;margin:0;">
+                        I have reviewed the impact and confirm these changes.
+                    </label>
+                </div>
+
                 <button id="ev-save-btn" onclick="saveEvent()" style="background:#ec4899;">Save event</button>
                 <button id="ev-cancel-edit-btn" class="secondary-btn hidden" onclick="resetEventForm()">Cancel edit</button>
                 <div id="ev-feedback" class="message hidden"></div>
