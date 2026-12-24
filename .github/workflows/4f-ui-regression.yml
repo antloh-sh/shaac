@@ -36,7 +36,8 @@ jobs:
 
       - name: Prepare synthetic residents CSV fixture
         run: |
-          mkdir -p /mnt/user-data/uploads
+          sudo mkdir -p /mnt/user-data/uploads
+          sudo chown "$USER":"$USER" /mnt/user-data/uploads
           cat > /mnt/user-data/uploads/DataListing-AACMembership.csv <<'CSV'
           MembershipStatus,NRIC,FullName,NativeName,DOB,Gender,HomePhone,MobilePhone,PersonAddressPostalCode,PersonAddressBlockNo,PersonAddressStoreyUnit,PersonAddressStreetName,ResidesWithinServiceBoundary
           Pending,S1111111A,ALPHA,,01-Jan-1950,Male,61234567,91234567,123456,1,01-01,TEST ROAD,Yes
