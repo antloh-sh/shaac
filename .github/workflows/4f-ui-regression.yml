@@ -1,6 +1,14 @@
 name: SHAAC 4F UI regression
 
 on:
+  push:
+    branches:
+      - feat/waitlist-promotion-reliability
+    paths:
+      - 'index.html'
+      - 'js/**'
+      - 'tests/ui_test.js'
+      - '.github/workflows/4f-ui-regression.yml'
   pull_request:
     branches:
       - antloh-sh-patch-1
