@@ -559,6 +559,8 @@ async function makePage(role) {
   p.w.__confirmAnswer = false;
   await p.w.promoteRegistration(R2.id);
   chk('promotion confirmation cancelled sends no RPC', promotionCallCount() === promotionBefore);
+  chk('promotion retains the explicit confirmation prompt',
+    p.confirms[p.confirms.length - 1] === 'Promote this person from the waitlist to Registered?');
   chk('promotion confirmation cancelled restores original button states and guard',
     promotionButtonsRestored(promotionSnapshotBefore) && promotionGuardClear());
   chk('promotion confirmation cancelled reports no success',
