@@ -360,11 +360,185 @@ async function makePage(role) {
   await s.pick(EV1); s.$('reg-sub-list-btn').click();
   chk('staff: list visible, no Promote button', s.$('reg-list').querySelectorAll('.reg-card').length === 3 && s.$('reg-list').querySelectorAll('button[onclick^="promoteRegistration"]').length === 0);
   chk('names/comments are escaped in the list', !p.$('reg-list').querySelector('a') && !p.$('reg-list').querySelector('img'));
+  // ---- 4E cancellation reliability ----
+  const cancelButtons = () => [...p.w.document.querySelectorAll('button[onclick]')]
+    .filter(b => (b.getAttribute('onclick') || '').includes('promptCancelRegistration('));
+  const buttonSnapshot = () => cancelButtons().map(b => ({ button: b, disabled: b.disabled }));
+  const buttonsRestored = snapshot => snapshot.every(x => x.button.disabled === x.disabled);
+  const guardClear = () => p.w.eval('cancelRegistrationInProgress') === false;
+  const messageSince = (start, type, phrase) => p.msgs.slice(start).some(m =>
+    (!type || m.type === type) && m.text.includes(phrase)
+  );
   p.handlers.cancel_event_registration = async () => ({ data: null, error: null });
-  p.w.prompt = () => '   '; await p.w.promptCancelRegistration(R1.id);
-  chk('cancel with a blank reason sends nothing; message appears on the Registrations tab', p.callsOf('cancel_event_registration').length === 0 && /reason is required/.test(p.$('reg-list-feedback').textContent));
-  p.w.prompt = () => 'Unwell'; await p.w.promptCancelRegistration(R1.id);
-  chk('cancel with a reason sends it', (p.callsOf('cancel_event_registration')[0] || { params: {} }).params.p_reason === 'Unwell');
+
+  let before = p.callsOf('cancel_event_registration').length;
+  let msgStart = p.msgs.length;
+  let snapshot = buttonSnapshot();
+  if (snapshot.length) snapshot[0].button.disabled = true;
+  snapshot = buttonSnapshot();
+  p.w.prompt = () => null;
+  await p.w.promptCancelRegistration(R1.id);
+  chk('prompt cancellation sends no RPC', p.callsOf('cancel_event_registration').length === before);
+  chk('prompt cancellation restores every button original disabled state', buttonsRestored(snapshot));
+  chk('prompt cancellation restores cancellation guard', guardClear());
+  chk('prompt cancellation produces no success notification', !messageSince(msgStart, 'success', 'Registration cancelled'));
+
+  for (const [label, reason] of [['empty', ''], ['whitespace-only', '     ']]) {
+    before = p.callsOf('cancel_event_registration').length;
+    msgStart = p.msgs.length;
+    snapshot = buttonSnapshot();
+    p.w.prompt = () => reason;
+    await p.w.promptCancelRegistration(R1.id);
+    chk(label + ' reason sends no RPC and reports validation', p.callsOf('cancel_event_registration').length === before &&
+      messageSince(msgStart, 'error', 'A cancellation reason is required.'));
+    chk(label + ' reason restores guard and exact button states', guardClear() && buttonsRestored(snapshot));
+  }
+
+  before = p.callsOf('cancel_event_registration').length;
+  p.w.prompt = () => '  Unwell  ';
+  await p.w.promptCancelRegistration(R1.id);
+  const validCall = p.callsOf('cancel_event_registration')[before];
+  chk('valid cancellation sends correct registration ID and trimmed reason',
+    !!validCall && validCall.params.p_reg_id === R1.id && validCall.params.p_reason === 'Unwell');
+
+  msgStart = p.msgs.length;
+  snapshot = buttonSnapshot();
+  p.handlers.cancel_event_registration = async () => ({ data: null, error: { message: 'Cancellation denied' } });
+  p.w.prompt = () => 'Denied';
+  await p.w.promptCancelRegistration(R1.id);
+  chk('returned RPC error is reported without success',
+    messageSince(msgStart, 'error', 'Cancellation denied') && !messageSince(msgStart, 'success', 'Registration cancelled'));
+  chk('returned RPC error restores guard and exact button states', guardClear() && buttonsRestored(snapshot));
+
+  msgStart = p.msgs.length;
+  snapshot = buttonSnapshot();
+  p.handlers.cancel_event_registration = async () => { throw new Error('Simulated cancellation exception'); };
+  p.w.prompt = () => 'Throw';
+  await p.w.promptCancelRegistration(R1.id);
+  chk('thrown RPC exception is reported without success',
+    messageSince(msgStart, 'error', 'Simulated cancellation exception') && !messageSince(msgStart, 'success', 'Registration cancelled'));
+  chk('thrown RPC exception restores guard and exact button states', guardClear() && buttonsRestored(snapshot));
+
+  for (const [label, response] of [['missing response', undefined], ['malformed response', { data: null }], ['unexpected data', { data: [], error: null }]]) {
+    msgStart = p.msgs.length;
+    snapshot = buttonSnapshot();
+    p.handlers.cancel_event_registration = async () => response;
+    p.w.prompt = () => 'Malformed';
+    await p.w.promptCancelRegistration(R1.id);
+    chk(label + ' is rejected without success', messageSince(msgStart, 'error', 'Unexpected response') &&
+      !messageSince(msgStart, 'success', 'Registration cancelled'));
+    chk(label + ' restores guard and exact button states', guardClear() && buttonsRestored(snapshot));
+  }
+
+  let finishCancel;
+  p.handlers.cancel_event_registration = () => new Promise(resolve => { finishCancel = resolve; });
+  p.w.prompt = () => 'Duplicate invocation';
+  before = p.callsOf('cancel_event_registration').length;
+  snapshot = buttonSnapshot();
+  const firstCancel = p.w.promptCancelRegistration(R1.id);
+  await Promise.resolve();
+  await p.w.promptCancelRegistration(R1.id);
+  chk('duplicate invocation while pending sends only one RPC',
+    p.callsOf('cancel_event_registration').length === before + 1);
+  chk('guard and cancellation buttons remain locked while pending',
+    p.w.eval('cancelRegistrationInProgress') === true && cancelButtons().every(b => b.disabled));
+  finishCancel({ data: null, error: null });
+  msgStart = p.msgs.length;
+  await firstCancel;
+  chk('valid null-data response is accepted and guard restored', guardClear());
+  chk('successful cancellation restores original button states', buttonsRestored(snapshot));
+
+  p.handlers.cancel_event_registration = async () => ({ data: null, error: null });
+  p.handlers.get_active_events = async params => ({ data: params.include_past ? [EV1, EV_BND, EV_CLOSED, EV_UNL, EV_XSS, EV_PAST] : [EV1, EV_BND, EV_CLOSED, EV_UNL, EV_XSS], error: null });
+  p.handlers.get_event_registrations = async () => ({ data: [R1, R2, R3], error: null });
+  msgStart = p.msgs.length;
+  snapshot = buttonSnapshot();
+  let finishRefreshList;
+  p.handlers.get_event_registrations = () => new Promise(resolve => { finishRefreshList = resolve; });
+  p.w.prompt = () => 'Success refresh';
+  const successfulCancelWithPendingRefresh = p.w.promptCancelRegistration(R1.id);
+  await p.wait(30);
+  chk('newly rendered cancellation buttons stay disabled during the refresh',
+    cancelButtons().length > 0 && cancelButtons().every(b => b.disabled));
+  finishRefreshList({ data: [R1, R2, R3], error: null });
+  await successfulCancelWithPendingRefresh;
+  chk('successful cancellation followed by successful refresh reports success', messageSince(msgStart, 'success', 'Registration cancelled.'));
+  chk('successful refresh restores guard and original button states', guardClear() && buttonsRestored(snapshot) && cancelButtons().every(b => !b.disabled));
+
+  await p.w.startEditRegistration(R2.id);
+  p.handlers.cancel_event_registration = async () => ({ data: null, error: { message: 'Do not reset edit' } });
+  p.w.prompt = () => 'Failure while editing';
+  await p.w.promptCancelRegistration(R1.id);
+  chk('failed cancellation preserves matching edit form',
+    p.w.eval('editingRegId') === R2.id && p.$('reg-fullname').value === R2.fullname);
+  p.handlers.cancel_event_registration = async () => ({ data: null, error: null });
+  p.w.prompt = () => 'Confirmed different registration';
+  await p.w.promptCancelRegistration(R1.id);
+  chk('cancelling a different registration does not reset the current edit form',
+    p.w.eval('editingRegId') === R2.id && p.$('reg-fullname').value === R2.fullname);
+  p.w.prompt = () => 'Cancel edited registration';
+  await p.w.promptCancelRegistration(R2.id);
+  chk('confirmed cancellation resets the matching edit form', p.w.eval('editingRegId') === null);
+
+  p.handlers.get_active_events = async () => ({ data: null, error: { message: 'Simulated event refresh failure' } });
+  msgStart = p.msgs.length;
+  p.w.prompt = () => 'Event refresh failure';
+  await p.w.promptCancelRegistration(R1.id);
+  chk('confirmed cancellation remains successful after event-list refresh failure',
+    messageSince(msgStart, 'warn', 'Registration cancelled successfully') &&
+    messageSince(msgStart, 'warn', 'displayed list may be outdated'));
+  chk('event-list refresh failure restores guard', guardClear());
+
+  p.handlers.get_active_events = async params => ({ data: params.include_past ? [EV1, EV_BND, EV_CLOSED, EV_UNL, EV_XSS, EV_PAST] : [EV1, EV_BND, EV_CLOSED, EV_UNL, EV_XSS], error: null });
+  p.handlers.get_event_registrations = async () => ({ data: null, error: { message: 'Simulated registration refresh failure' } });
+  msgStart = p.msgs.length;
+  p.w.prompt = () => 'Registration refresh failure';
+  await p.w.promptCancelRegistration(R1.id);
+  chk('confirmed cancellation remains successful after registration-list refresh failure',
+    messageSince(msgStart, 'warn', 'Registration cancelled successfully'));
+  chk('registration-list failure feedback is separate and guard restored',
+    p.$('reg-list-feedback').textContent.includes('Could not load registrations') && guardClear());
+
+  const realLoadRegistrationEvents = p.w.loadRegistrationEvents;
+  p.w.loadRegistrationEvents = async () => null;
+  msgStart = p.msgs.length;
+  p.w.prompt = () => 'Superseded refresh';
+  await p.w.promptCancelRegistration(R1.id);
+  chk('superseded refresh warns list may be outdated without claiming refresh success',
+    messageSince(msgStart, 'warn', 'superseded by another request') &&
+    !messageSince(msgStart, 'success', 'Registration cancelled'));
+  chk('superseded refresh restores guard', guardClear());
+  p.w.loadRegistrationEvents = realLoadRegistrationEvents;
+
+  await p.pick(EV1);
+  let finishOldList;
+  let registrationReads = 0;
+  p.handlers.get_event_registrations = () => {
+    registrationReads++;
+    return registrationReads === 1
+      ? new Promise(resolve => { finishOldList = resolve; })
+      : Promise.resolve({ data: [R2], error: null });
+  };
+  const oldListRequest = p.w.loadRegistrations();
+  await Promise.resolve();
+  p.set('reg-event-select', EV_UNL.id);
+  p.w.onRegEventChange();
+  await p.wait(80);
+  finishOldList({ data: [R1], error: null });
+  await oldListRequest;
+  chk('stale registration response cannot overwrite current event list',
+    p.w.eval('regSelectedEventId') === EV_UNL.id &&
+    p.w.eval('regListCache.map(r => r.id).join(",")') === R2.id);
+
+  p.set('reg-event-select', EV1.id);
+  p.w.onRegEventChange();
+  await p.wait(40);
+  p.handlers.get_active_events = async () => ({ data: [EV_BND, EV_CLOSED, EV_UNL, EV_XSS], error: null });
+  const missingSelectedResult = await p.w.loadRegistrationEvents();
+  chk('selected event missing from refreshed cache is not treated as success', missingSelectedResult === false);
+
+  p.handlers.get_active_events = async params => ({ data: params.include_past ? [EV1, EV_BND, EV_CLOSED, EV_UNL, EV_XSS, EV_PAST] : [EV1, EV_BND, EV_CLOSED, EV_UNL, EV_XSS], error: null });
+  p.handlers.get_event_registrations = async () => ({ data: [R1, R2, R3], error: null });
   p.handlers.promote_waitlisted_member = async () => ({ data: { status: 'Registered', over_capacity: true }, error: null });
   await p.w.promoteRegistration(R2.id);
   chk('promote warns when the event is over capacity', /over its capacity/.test(p.$('reg-list-feedback').textContent));
