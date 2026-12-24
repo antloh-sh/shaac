@@ -23,6 +23,9 @@
     let regBoundaryState    = null;  // ...which becomes unknown (null) if the postal code is edited
     let regPostalAtFill     = '';
     let eventsAdminCache   = [];
+    let pendingRemoveEventId = null;
+    let removeEventInProgress = false;
+    let evRemoveLastFocus  = null;
 
     // NRIC / FIN check: format + checksum only (does not prove the person exists).
     // Ported from samliew/singapore-nric. S/T/F/G read the check table from the start;
@@ -186,6 +189,26 @@
         const impactConfirmCb = document.getElementById('ev-impact-confirm');
         if (impactConfirmCb) impactConfirmCb.addEventListener('change', () => {
             impactReviewSignatures.confirm = impactConfirmCb.checked ? impactReviewKeys(getProposedEventValues()).confirmKey : null;
+        });
+
+        // Event removal confirmation modal: Escape cancels (never confirms) and Tab stays inside the dialog
+        document.addEventListener('keydown', e => {
+            const modal = document.getElementById('ev-remove-modal');
+            if (!modal || modal.classList.contains('hidden') || e.key !== 'Escape') return;
+            e.preventDefault();
+            closeEventRemovalModal();
+        });
+        const evRemoveModal = document.getElementById('ev-remove-modal');
+        if (evRemoveModal) evRemoveModal.addEventListener('keydown', e => {
+            if (e.key !== 'Tab') return;
+            const buttons = [...evRemoveModal.querySelectorAll('button')].filter(b => !b.disabled);
+            if (!buttons.length) { e.preventDefault(); evRemoveModal.focus(); return; }
+            const first = buttons[0], last = buttons[buttons.length - 1];
+            if (e.shiftKey && (document.activeElement === first || document.activeElement === evRemoveModal)) {
+                e.preventDefault(); last.focus();
+            } else if (!e.shiftKey && (document.activeElement === last || document.activeElement === evRemoveModal)) {
+                e.preventDefault(); first.focus();
+            }
         });
     }
 
@@ -1053,11 +1076,116 @@
         if (title.scrollIntoView) title.scrollIntoView({ block: 'start', behavior: 'smooth' });
     }
 
-    async function deleteEvent(id) {
-        if (!window.confirm('Remove this event? Existing registrations are kept, but the event will no longer be listed.')) return;
-        const { error } = await supabaseClient.rpc('soft_delete_event', { p_event_id: id });
-        if (error) return evNotify(error.message, 'error');
-        if (editingEventId === id) resetEventForm();
-        evNotify('Event removed.', 'success');
-        await loadEventsAdmin();
+    function setEventRemovalError(message) {
+        const errEl = document.getElementById('ev-remove-error');
+        if (!errEl) return;
+        errEl.textContent = message || '';
+        errEl.classList.toggle('hidden', !message);
+    }
+
+    function focusEventsList() {
+        const listEl = document.getElementById('events-list');
+        if (listEl && typeof listEl.focus === 'function') listEl.focus();
+    }
+
+    function hideEventRemovalModal(restoreFocus = true) {
+        const modal = document.getElementById('ev-remove-modal');
+        if (modal) {
+            modal.classList.add('hidden');
+            modal.removeAttribute('aria-busy');
+        }
+        pendingRemoveEventId = null;
+        removeEventInProgress = false;
+        setEventRemovalError('');
+        const confirmBtn = document.getElementById('ev-remove-confirm-btn');
+        if (confirmBtn) { confirmBtn.disabled = false; confirmBtn.textContent = 'Confirm removal'; }
+        const cancelBtn = document.getElementById('ev-remove-cancel-btn');
+        if (cancelBtn) cancelBtn.disabled = false;
+        const lastFocus = evRemoveLastFocus;
+        evRemoveLastFocus = null;
+        if (restoreFocus) {
+            if (lastFocus && document.contains(lastFocus) && lastFocus.focus) {
+                try { lastFocus.focus(); }
+                catch (_) { focusEventsList(); } // triggering control may have been re-rendered
+            } else {
+                focusEventsList();
+            }
+        }
+    }
+
+    function closeEventRemovalModal() {
+        if (removeEventInProgress) return;      // cannot cancel a removal already sent to the database
+        hideEventRemovalModal(true);
+    }
+
+    function deleteEvent(id) {
+        const modal = document.getElementById('ev-remove-modal');
+        if (!modal || removeEventInProgress) return;
+        const ev = id ? eventsAdminCache.find(e => e.id === id) : null;
+        if (!ev || !UUID_RE.test(ev.id)) {
+            evNotify('This event could not be found. Please refresh the event list and try again.', 'error');
+            return;
+        }
+        const details = document.getElementById('ev-remove-details');
+        if (details) {
+            details.innerHTML =
+                `<div><strong>Description:</strong> ${sanitise(ev.description || '')}</div>` +
+                `<div><strong>Event date:</strong> ${sanitise(fmtEventDate(ev.event_date))}</div>` +
+                `<div><strong>Start / end time:</strong> ${sanitise(fmtTime(ev.start_time))} – ${sanitise(fmtTime(ev.end_time))}</div>` +
+                `<div><strong>Venue:</strong> ${sanitise(ev.venue || '')}</div>` +
+                `<div style="margin-top:6px;"><strong>Current Registered count:</strong> ${sanitise(String(ev.registered_count ?? 0))}</div>` +
+                `<div><strong>Current Waitlisted count:</strong> ${sanitise(String(ev.waitlisted_count ?? 0))}</div>`;
+        }
+        pendingRemoveEventId = ev.id;
+        evRemoveLastFocus = document.activeElement;
+        setEventRemovalError('');
+        const confirmBtn = document.getElementById('ev-remove-confirm-btn');
+        if (confirmBtn) { confirmBtn.disabled = false; confirmBtn.textContent = 'Confirm removal'; }
+        const cancelBtn = document.getElementById('ev-remove-cancel-btn');
+        if (cancelBtn) cancelBtn.disabled = false;
+        modal.classList.remove('hidden');
+        if (cancelBtn) cancelBtn.focus();       // default / safe action
+    }
+
+    async function confirmEventRemoval() {
+        if (removeEventInProgress) return;      // duplicate-click guard
+        const modal = document.getElementById('ev-remove-modal');
+        if (!modal || modal.classList.contains('hidden')) return;
+        const id = pendingRemoveEventId;
+        const ev = id ? eventsAdminCache.find(e => e.id === id) : null;
+        if (!id || !ev || !UUID_RE.test(id)) {
+            hideEventRemovalModal(true);
+            evNotify('This event is no longer in the current event list. No removal request was sent.', 'error');
+            return;
+        }
+
+        removeEventInProgress = true;
+        const confirmBtn = document.getElementById('ev-remove-confirm-btn');
+        const cancelBtn = document.getElementById('ev-remove-cancel-btn');
+        if (confirmBtn) { confirmBtn.disabled = true; confirmBtn.textContent = 'Removing...'; }
+        if (cancelBtn) cancelBtn.disabled = true;
+        modal.setAttribute('aria-busy', 'true');
+        setEventRemovalError('');
+        if (modal.focus) modal.focus();
+
+        try {
+            const { error } = await supabaseClient.rpc('soft_delete_event', { p_event_id: id });
+            if (error) throw error;
+            hideEventRemovalModal(false);
+            if (editingEventId === id) resetEventForm();
+            evNotify('Event removed.', 'success');
+            await loadEventsAdmin();
+            focusEventsList(); // return keyboard focus to the refreshed event list
+        } catch (err) {
+            console.error('Remove event failed:', err);
+            const msg = friendlyError(err && err.message) || 'Could not remove the event.';
+            setEventRemovalError(msg);
+            evNotify(msg, 'error');
+            // Restore buttons while leaving the modal open; no success message or list removal.
+            removeEventInProgress = false;
+            modal.removeAttribute('aria-busy');
+            if (confirmBtn) { confirmBtn.disabled = false; confirmBtn.textContent = 'Confirm removal'; }
+            if (cancelBtn) cancelBtn.disabled = false;
+            if (cancelBtn && cancelBtn.focus) cancelBtn.focus();
+        }
     }
