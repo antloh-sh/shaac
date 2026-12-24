@@ -27,6 +27,7 @@
     let removeEventInProgress = false;
     let evRemoveLastFocus  = null;
     let newRegistrationInProgress = false;
+    let cancelRegistrationInProgress = false;
 
     // NRIC / FIN check: format + checksum only (does not prove the person exists).
     // Ported from samliew/singapore-nric. S/T/F/G read the check table from the start;
@@ -272,37 +273,54 @@
     }
     async function loadRegistrationEvents() {
         const request = ++regEventsRequestSeq;
-        ++regListRequestSeq; // A new event/filter snapshot invalidates any registration read started under the old snapshot.
+        ++regListRequestSeq; // Preserve 4D invalidation of reads from an older event/filter snapshot.
         const select = document.getElementById('reg-event-select');
         const includePast = document.getElementById('reg-include-past').checked;
         const isCurrent = () => request === regEventsRequestSeq &&
             includePast === document.getElementById('reg-include-past').checked;
+
         regListFeedback('Loading events...', 'warn');
         try {
             const { data, error } = await supabaseClient.rpc('get_active_events', { include_past: includePast });
-            if (!isCurrent()) return;
+            if (!isCurrent()) return null;
             if (error) throw error;
             if (!Array.isArray(data)) throw new Error('Unexpected event list response.');
+
             regEventsCache = data;
             const previous = regSelectedEventId;
+            const selectedEventMissing = !!previous && !data.some(e => e.id === previous);
             select.innerHTML = data.length
                 ? '<option value="" disabled>-- Choose an event --</option>' +
-                  data.map(ev => `<option value="${sanitise(ev.id)}">${sanitise(eventLabel(ev))}</option>`).join('')
+                  data.map(ev => '<option value="' + sanitise(ev.id) + '">' + sanitise(eventLabel(ev)) + '</option>').join('')
                 : '<option value="" disabled selected>-- No events available --</option>';
-            if (previous && data.some(e => e.id === previous)) select.value = previous;
-            else {
+
+            if (previous && !selectedEventMissing) {
+                select.value = previous;
+            } else {
                 regSelectedEventId = null;
                 ++regListRequestSeq;
                 select.selectedIndex = 0;
                 showSelectedRegistrationState();
-                if (previous) regListFeedback('The previously selected event is no longer available.', 'warn');
+                if (selectedEventMissing) regListFeedback('The previously selected event is no longer available.', 'warn');
                 else regListFeedback('', '');
             }
+
             renderRegEventPanel();
-            if (regSelectedEventId) await loadRegistrations();
+            if (!isCurrent()) return null;
+            if (selectedEventMissing) return false;
+
+            if (regSelectedEventId) {
+                if (!regEventsCache.some(e => e.id === regSelectedEventId)) return false;
+                const listResult = await loadRegistrations();
+                return isCurrent() ? listResult : null;
+            }
+
+            // No event is selected, so no registration-list request is required.
+            return isCurrent() ? true : null;
         } catch (err) {
-            if (!isCurrent()) return;
-            regListFeedback(`Could not refresh events: ${(err && err.message) || 'unexpected error'}. Existing information may be outdated.`, 'error');
+            if (!isCurrent()) return null;
+            regListFeedback('Could not refresh events: ' + ((err && err.message) || 'unexpected error') + '. Existing information may be outdated.', 'error');
+            return false;
         }
     }
 
@@ -752,29 +770,50 @@
     async function loadRegistrations() {
         const eventId = regSelectedEventId;
         const request = ++regListRequestSeq;
-        if (!eventId || !regEventsCache.some(e => e.id === eventId)) {
+
+        if (!eventId) {
             showSelectedRegistrationState();
-            return;
+            return true;
         }
-        const isCurrent = () => request === regListRequestSeq && eventId === regSelectedEventId &&
+        if (!regEventsCache.some(e => e.id === eventId)) {
+            showSelectedRegistrationState();
+            return false;
+        }
+
+        const isCurrent = () => request === regListRequestSeq &&
+            eventId === regSelectedEventId &&
             regEventsCache.some(e => e.id === eventId);
         const hasSaved = regListsByEvent.has(eventId);
-        regListFeedback(hasSaved ? 'Refreshing registrations. Previously loaded data may be outdated.' : 'Loading registrations...', 'warn');
+        regListFeedback(
+            hasSaved
+                ? 'Refreshing registrations. Previously loaded data may be outdated.'
+                : 'Loading registrations...',
+            'warn'
+        );
         if (!hasSaved) showSelectedRegistrationState();
+
         try {
             const { data, error } = await supabaseClient.rpc('get_event_registrations', { p_event_id: eventId });
-            if (!isCurrent()) return;
+            if (!isCurrent()) return null;
             if (error) throw error;
             if (!Array.isArray(data)) throw new Error('Unexpected registration list response.');
+
             regListsByEvent.set(eventId, data.slice());
             showSelectedRegistrationState();
             regListFeedback('', '');
+            return true;
         } catch (err) {
-            if (!isCurrent()) return;
+            if (!isCurrent()) return null;
             showSelectedRegistrationState();
-            regListFeedback(`Could not load registrations: ${(err && err.message) || 'unexpected error'}. ${hasSaved ? 'Showing previously loaded data, which may be outdated.' : 'No registration data is available; this is not an empty result.'}`, 'error');
+            regListFeedback(
+                'Could not load registrations: ' + ((err && err.message) || 'unexpected error') + '. ' +
+                (hasSaved ? 'Showing previously loaded data, which may be outdated.' : 'No registration data is available; this is not an empty result.'),
+                'error'
+            );
+            return false;
         }
     }
+
     function renderRegistrations() {
         if (regListLoadedEventId !== regSelectedEventId) return;
         const ev = regEventsCache.find(e => e.id === regSelectedEventId);
@@ -848,16 +887,93 @@
         setTimeout(() => el.classList.remove('highlight'), 3000);
     }
 
+    function lockCancellationControls() {
+        const buttons = [...document.querySelectorAll('button[onclick]')].filter(button =>
+            (button.getAttribute('onclick') || '').includes('promptCancelRegistration(')
+        );
+        const originalDisabled = new Map();
+        buttons.forEach(button => {
+            originalDisabled.set(button, button.disabled);
+            button.disabled = true;
+        });
+        return () => originalDisabled.forEach((wasDisabled, button) => {
+            button.disabled = wasDisabled;
+        });
+    }
+
     async function promptCancelRegistration(id) {
-        const reason = window.prompt('Reason for cancellation (required):');
-        if (reason === null) return;
-        if (!reason.trim()) return regNotify('A cancellation reason is required.', 'error');
-        const { error } = await supabaseClient.rpc('cancel_event_registration', { p_reg_id: id, p_reason: reason.trim() });
-        if (error) return regNotify(error.message, 'error');
-        if (editingRegId === id) resetRegistrationForm();
-        hideDuplicatePanel();
-        regNotify('Registration cancelled.', 'success');
-        await loadRegistrationEvents();
+        if (cancelRegistrationInProgress) return;
+
+        cancelRegistrationInProgress = true;
+        let restoreButtons = () => {};
+        let cancellationConfirmed = false;
+
+        try {
+            restoreButtons = lockCancellationControls();
+            const reason = window.prompt('Reason for cancellation (required):');
+            if (reason === null) return;
+
+            const trimmedReason = String(reason).trim();
+            if (!trimmedReason) {
+                regNotify('A cancellation reason is required.', 'error');
+                return;
+            }
+
+            const result = await supabaseClient.rpc('cancel_event_registration', {
+                p_reg_id: id,
+                p_reason: trimmedReason
+            });
+
+            if (!result || typeof result !== 'object' ||
+                !Object.prototype.hasOwnProperty.call(result, 'data') ||
+                !Object.prototype.hasOwnProperty.call(result, 'error')) {
+                throw new Error('Unexpected response from the cancellation service.');
+            }
+            if (result.error !== null) {
+                if (!result.error || typeof result.error !== 'object' ||
+                    typeof result.error.message !== 'string' || !result.error.message.trim()) {
+                    throw new Error('Unexpected response from the cancellation service.');
+                }
+                regNotify(result.error.message, 'error');
+                return;
+            }
+            if (result.data !== null) {
+                throw new Error('Unexpected response from the cancellation service.');
+            }
+
+            cancellationConfirmed = true;
+            if (editingRegId === id) resetRegistrationForm();
+            hideDuplicatePanel();
+
+            let refreshResult;
+            try {
+                refreshResult = await loadRegistrationEvents();
+            } catch (refreshError) {
+                console.error('Cancellation refresh failed:', refreshError);
+                refreshResult = false;
+            }
+
+            if (refreshResult === true) {
+                regNotify('Registration cancelled.', 'success');
+            } else if (refreshResult === false) {
+                regNotify('Registration cancelled successfully. However, the displayed list may be outdated because the refresh failed.', 'warn');
+            } else {
+                regNotify('Registration cancelled successfully. The list refresh was superseded by another request, so the displayed list may be outdated.', 'warn');
+            }
+        } catch (err) {
+            console.error('Cancellation failed:', err);
+            if (cancellationConfirmed) {
+                regNotify('Registration cancelled successfully. The displayed list may be outdated because the refresh could not be completed.', 'warn');
+            } else {
+                regNotify((err && err.message) || 'Could not complete the cancellation. Please check the registration list.', 'error');
+            }
+        } finally {
+            try {
+                restoreButtons();
+            } finally {
+                cancelRegistrationInProgress = false;
+            }
+        }
     }
 
     async function promoteRegistration(id) {
