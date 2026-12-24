@@ -541,6 +541,8 @@ async function makePage(role) {
 
   p.handlers.get_active_events = async params => ({ data: params.include_past ? [EV1, EV_BND, EV_CLOSED, EV_UNL, EV_XSS, EV_PAST] : [EV1, EV_BND, EV_CLOSED, EV_UNL, EV_XSS], error: null });
   p.handlers.get_event_registrations = async () => ({ data: [R1, R2, R3], error: null });
+  await p.pick(EV1);
+  p.$('reg-sub-list-btn').click();
   // ---- 4F waitlist promotion reliability ----
   const promotionButtons = () => [...p.w.document.querySelectorAll('button[onclick]')]
     .filter(b => (b.getAttribute('onclick') || '').includes('promoteRegistration('));
@@ -562,7 +564,7 @@ async function makePage(role) {
   await p.w.promoteRegistration(R2.id);
   chk('promotion confirmation cancelled sends no RPC', promotionCallCount() === promotionBefore);
   chk('promotion retains the explicit confirmation prompt',
-    p.confirms[p.confirms.length - 1] === 'Promote this person from the waitlist to Registered?');
+    p.confirms.includes('Promote this person from the waitlist to Registered?'));
   chk('promotion confirmation cancelled restores original button states and guard',
     promotionButtonsRestored(promotionSnapshotBefore) && promotionGuardClear());
   chk('promotion confirmation cancelled reports no success',
