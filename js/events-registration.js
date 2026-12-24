@@ -26,6 +26,7 @@
     let pendingRemoveEventId = null;
     let removeEventInProgress = false;
     let evRemoveLastFocus  = null;
+    let newRegistrationInProgress = false;
 
     // NRIC / FIN check: format + checksum only (does not prove the person exists).
     // Ported from samliew/singapore-nric. S/T/F/G read the check table from the start;
@@ -240,33 +241,69 @@
         document.getElementById('reg-boundary-warning').classList.toggle('hidden', !show);
     }
 
+    // 4D: independent generations for event choices and registrations.
+    let regEventsRequestSeq = 0;
+    let regListRequestSeq = 0;
+    let regListLoadedEventId = null;
+    const regListsByEvent = new Map();
+
+    function regListFeedback(text, type) {
+        const el = document.getElementById('reg-list-feedback');
+        el.textContent = text;
+        el.className = text ? `message ${type}` : 'message hidden';
+    }
+    function showSelectedRegistrationState() {
+        const id = regSelectedEventId;
+        const saved = id && regListsByEvent.get(id);
+        regListLoadedEventId = saved ? id : null;
+        regListCache = saved ? saved.slice() : [];
+        if (id && regEventsCache.some(e => e.id === id)) {
+            renderRegistrations();
+            if (!saved) {
+                document.getElementById('reg-list').innerHTML = '';
+                document.getElementById('reg-summary').textContent = 'Registrations not loaded.';
+                document.getElementById('reg-export-btn').classList.add('hidden');
+            }
+        } else {
+            document.getElementById('reg-list').innerHTML = '';
+            document.getElementById('reg-summary').textContent = '';
+            document.getElementById('reg-export-btn').classList.add('hidden');
+        }
+    }
     async function loadRegistrationEvents() {
+        const request = ++regEventsRequestSeq;
+        ++regListRequestSeq; // A new event/filter snapshot invalidates any registration read started under the old snapshot.
         const select = document.getElementById('reg-event-select');
         const includePast = document.getElementById('reg-include-past').checked;
-        const previous = regSelectedEventId;
-        const { data, error } = await supabaseClient.rpc('get_active_events', { include_past: includePast });
-        if (error) {
-            select.innerHTML = '<option value="" disabled selected>-- Could not load events --</option>';
-            showMsg(error.message, 'error');
-            return;
-        }
-        regEventsCache = data || [];
-        if (regEventsCache.length === 0) {
-            select.innerHTML = '<option value="" disabled selected>-- No events available --</option>';
-            regSelectedEventId = null;
+        const isCurrent = () => request === regEventsRequestSeq &&
+            includePast === document.getElementById('reg-include-past').checked;
+        regListFeedback('Loading events...', 'warn');
+        try {
+            const { data, error } = await supabaseClient.rpc('get_active_events', { include_past: includePast });
+            if (!isCurrent()) return;
+            if (error) throw error;
+            if (!Array.isArray(data)) throw new Error('Unexpected event list response.');
+            regEventsCache = data;
+            const previous = regSelectedEventId;
+            select.innerHTML = data.length
+                ? '<option value="" disabled>-- Choose an event --</option>' +
+                  data.map(ev => `<option value="${sanitise(ev.id)}">${sanitise(eventLabel(ev))}</option>`).join('')
+                : '<option value="" disabled selected>-- No events available --</option>';
+            if (previous && data.some(e => e.id === previous)) select.value = previous;
+            else {
+                regSelectedEventId = null;
+                ++regListRequestSeq;
+                select.selectedIndex = 0;
+                showSelectedRegistrationState();
+                if (previous) regListFeedback('The previously selected event is no longer available.', 'warn');
+                else regListFeedback('', '');
+            }
             renderRegEventPanel();
-            return;
+            if (regSelectedEventId) await loadRegistrations();
+        } catch (err) {
+            if (!isCurrent()) return;
+            regListFeedback(`Could not refresh events: ${(err && err.message) || 'unexpected error'}. Existing information may be outdated.`, 'error');
         }
-        select.innerHTML = '<option value="" disabled>-- Choose an event --</option>' +
-            regEventsCache.map(ev => `<option value="${sanitise(ev.id)}">${sanitise(eventLabel(ev))}</option>`).join('');
-        if (previous && regEventsCache.some(e => e.id === previous)) {
-            select.value = previous;
-        } else {
-            regSelectedEventId = null;
-            select.selectedIndex = 0;
-        }
-        renderRegEventPanel();
-        if (regSelectedEventId) await loadRegistrations();
     }
 
     function onRegEventChange() {
@@ -281,8 +318,9 @@
             closeResidentModal();
             document.getElementById('reg-search-results').innerHTML = '';
             document.getElementById('reg-search-input').value = '';
-            regListCache = [];
-            document.getElementById('reg-list').innerHTML = '';
+            ++regListRequestSeq;
+            showSelectedRegistrationState();
+            regListFeedback('', '');
         }
         switchRegSubTab('reg-sub-new');
         renderRegEventPanel();
@@ -521,7 +559,6 @@
         if (p.scrollIntoView) p.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
     }
 
-    let newRegistrationInProgress = false;
     // Snapshot each control's original disabled state; never enable a control that was disabled before submission.
     function lockNewRegistrationControls() {
         const controls = [...document.querySelectorAll('#reg-entry-box input, #reg-entry-box select, #reg-entry-box textarea, #reg-entry-box button'),
@@ -546,8 +583,7 @@
         const dob       = document.getElementById('reg-dob').value;
 
         if (!editingRegId) {
-            if (!nric) return regNotify('NRIC is required.', 'error');          // required-field error, never the checksum error
-            // Autofilled NRICs come from the database and are trusted; typed ones must pass the checksum
+            if (!nric) return regNotify('NRIC is required.', 'error');
             if (!nricWasAutofilled && !isValidNRIC(nric)) {
                 return regNotify('Invalid NRIC checksum. Please verify the number.', 'error');
             }
@@ -563,7 +599,6 @@
         const postal   = document.getElementById('reg-postal').value.trim() || null;
         const btn = document.getElementById('reg-submit-btn');
 
-        // ---- editing an existing registration ----
         if (editingRegId) {
             btn.disabled = true; btn.textContent = 'Saving...';
             try {
@@ -582,18 +617,15 @@
             return;
         }
 
-        // ---- new registration: the person in the form, plus any household members ticked in the pop-up ----
         const members = [{ nric, fullname, dob, gender, contact, postal }];
         pendingHousehold.forEach(m => members.push({
             nric: m.nric, fullname: m.fullnamenative, dob: m.dateofbirth, gender: m.gender || null,
             contact: m.mobilephone || m.homephone || null, postal: m.postalcode || null }));
         const many = members.length > 1;
 
-        // Stage 1: Registration closed cannot be bypassed in browser
         if (regClosedAlready(ev)) {
             return regNotify(`Registration for this event closed on ${fmtSGT(ev.registration_closes_at)} SGT.`, 'error');
         }
-        // Bulk registration that would overfill the event
         if (many && ev.max_capacity < UNLIMITED_CAPACITY && ev.registered_count + members.length > ev.max_capacity) {
             if (!window.confirm(`Adding ${members.length} more registration(s) will exceed the event capacity (${ev.registered_count}/${ev.max_capacity}). Some will be added to the waitlist. Continue?`)) return;
         }
@@ -601,7 +633,6 @@
         newRegistrationInProgress = true;
         const restoreControls = lockNewRegistrationControls();
         btn.textContent = 'Saving...';
-        // The database decides capacity, waitlist order and whether registration is still open.
         const callFor = m => supabaseClient.rpc('register_for_event', {
             p_event_id: ev.id, p_nric: m.nric, p_fullname: m.fullname, p_dateofbirth: m.dob, p_gender: m.gender,
             p_contactnumber: m.contact, p_postalcode: m.postal, p_dietaryrequirement: dietary, p_comments: comments });
@@ -625,25 +656,48 @@
                 return { kind: 'failed', message: (err && err.message) || 'Unexpected registration error. Please check the registration list before trying again.' };
             }
         };
-        // Fetch both datasets before updating the UI. A refresh failure is not a registration failure.
+
+        // 4D integration: invalidate older requests and update the same per-event cache used by list loading.
+        // A late pre-submit response must never overwrite the freshly committed registration result.
         const refresh = async () => {
-            const eventResult = await supabaseClient.rpc('get_active_events', {
-                include_past: document.getElementById('reg-include-past').checked });
+            const eventRequest = ++regEventsRequestSeq;
+            const listRequest = ++regListRequestSeq;
+            const includePast = document.getElementById('reg-include-past').checked;
+            const eventResult = await supabaseClient.rpc('get_active_events', { include_past: includePast });
             if (!eventResult || eventResult.error || !Array.isArray(eventResult.data)) throw new Error('Could not refresh events.');
             const listResult = await supabaseClient.rpc('get_event_registrations', { p_event_id: ev.id });
             if (!listResult || listResult.error || !Array.isArray(listResult.data)) throw new Error('Could not refresh registrations.');
-            if (regSelectedEventId !== ev.id) throw new Error('The selected event changed during refresh.');
+            if (eventRequest !== regEventsRequestSeq || listRequest !== regListRequestSeq ||
+                includePast !== document.getElementById('reg-include-past').checked ||
+                regSelectedEventId !== ev.id) {
+                throw new Error('The selected event or event filter changed during refresh.');
+            }
+
             regEventsCache = eventResult.data;
-            regListCache = listResult.data;
             const select = document.getElementById('reg-event-select');
-            const previous = ev.id;
             select.innerHTML = '<option value="" disabled>-- Choose an event --</option>' +
                 regEventsCache.map(e => `<option value="${sanitise(e.id)}">${sanitise(eventLabel(e))}</option>`).join('');
-            if (regEventsCache.some(e => e.id === previous)) select.value = previous;
-            else { regSelectedEventId = null; select.selectedIndex = 0; }
+            if (!regEventsCache.some(e => e.id === ev.id)) {
+                regSelectedEventId = null;
+                select.selectedIndex = 0;
+                ++regListRequestSeq;
+                regListLoadedEventId = null;
+                regListCache = [];
+                regListsByEvent.delete(ev.id);
+                showSelectedRegistrationState();
+                renderRegEventPanel();
+                throw new Error('The event is no longer available in the refreshed event list.');
+            }
+
+            select.value = ev.id;
+            regListsByEvent.set(ev.id, listResult.data.slice());
+            regListLoadedEventId = ev.id;
+            regListCache = listResult.data.slice();
             renderRegEventPanel();
-            if (regSelectedEventId) renderRegistrations();
+            showSelectedRegistrationState();
+            regListFeedback('', '');
         };
+
         try {
             hideDuplicatePanel();
             document.getElementById('reg-feedback').classList.add('hidden');
@@ -652,7 +706,7 @@
             let duplicate = null;
             for (const m of members) {
                 if (!m.dob) { failed.push(`${m.fullname} (no date of birth)`); continue; }
-                const result = await outcome(m); // deliberately sequential; never retry
+                const result = await outcome(m);
                 if (result.kind === 'Registered') registered.push(m.fullname);
                 else if (result.kind === 'Waitlisted') waitlisted.push(m.fullname);
                 else if (result.kind === 'duplicate') {
@@ -682,7 +736,6 @@
                     regNotify(`${message} Registration was saved, but the displayed event counts and registration list could not be refreshed. Refresh the list manually.`, 'warn');
                 }
             } else {
-                // All failed or were skipped: keep every form field and household selection.
                 regNotify(parts.join(' ') || 'No registrations were completed.', 'error');
             }
         } catch (err) {
@@ -698,16 +751,32 @@
     // ───────── Registration tab: Registrations (list) ─────────
     async function loadRegistrations() {
         const eventId = regSelectedEventId;
-        const listEl = document.getElementById('reg-list');
-        if (!eventId) return;
-        const { data, error } = await supabaseClient.rpc('get_event_registrations', { p_event_id: eventId });
-        if (eventId !== regSelectedEventId) return;                    // the event changed while loading
-        if (error) { listEl.innerHTML = `<div class="message error">${sanitise(error.message)}</div>`; return; }
-        regListCache = data || [];
-        renderRegistrations();
+        const request = ++regListRequestSeq;
+        if (!eventId || !regEventsCache.some(e => e.id === eventId)) {
+            showSelectedRegistrationState();
+            return;
+        }
+        const isCurrent = () => request === regListRequestSeq && eventId === regSelectedEventId &&
+            regEventsCache.some(e => e.id === eventId);
+        const hasSaved = regListsByEvent.has(eventId);
+        regListFeedback(hasSaved ? 'Refreshing registrations. Previously loaded data may be outdated.' : 'Loading registrations...', 'warn');
+        if (!hasSaved) showSelectedRegistrationState();
+        try {
+            const { data, error } = await supabaseClient.rpc('get_event_registrations', { p_event_id: eventId });
+            if (!isCurrent()) return;
+            if (error) throw error;
+            if (!Array.isArray(data)) throw new Error('Unexpected registration list response.');
+            regListsByEvent.set(eventId, data.slice());
+            showSelectedRegistrationState();
+            regListFeedback('', '');
+        } catch (err) {
+            if (!isCurrent()) return;
+            showSelectedRegistrationState();
+            regListFeedback(`Could not load registrations: ${(err && err.message) || 'unexpected error'}. ${hasSaved ? 'Showing previously loaded data, which may be outdated.' : 'No registration data is available; this is not an empty result.'}`, 'error');
+        }
     }
-
     function renderRegistrations() {
+        if (regListLoadedEventId !== regSelectedEventId) return;
         const ev = regEventsCache.find(e => e.id === regSelectedEventId);
         const readOnly = isPastEvent(ev);
         const count = s => regListCache.filter(r => r.status === s).length;
@@ -928,8 +997,7 @@
             requiresReview,
             requiresConfirm,
             requiresReason: requiresConfirm
-        };
-    }
+        };    }
 
     function refreshEventImpactReview(event) {
         const panel = document.getElementById('ev-impact-panel');
