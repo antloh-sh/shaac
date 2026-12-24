@@ -560,6 +560,8 @@ async function makePage(role) {
   let promotionSnapshotBefore = promotionSnapshot();
   if (promotionSnapshotBefore.length) promotionSnapshotBefore[0].button.disabled = true;
   promotionSnapshotBefore = promotionSnapshot();
+  p.confirms.length = 0;
+  p.w.confirm = t => { p.confirms.push(t); return p.w.__confirmAnswer !== false; };
   p.w.__confirmAnswer = false;
   await p.w.promoteRegistration(R2.id);
   chk('promotion confirmation cancelled sends no RPC', promotionCallCount() === promotionBefore);
