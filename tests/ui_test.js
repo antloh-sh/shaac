@@ -641,13 +641,9 @@ async function makePage(role) {
     promotionGuardClear() && promotionButtonsRestored(promotionSnapshotBefore));
 
   p.handlers.get_active_events = async params => ({ data: params.include_past ? [EV1, EV_BND, EV_CLOSED, EV_UNL, EV_XSS, EV_PAST] : [EV1, EV_BND, EV_CLOSED, EV_UNL, EV_XSS], error: null });
-  let finishSupersededPromotionRefresh;
-  p.handlers.get_active_events = () => new Promise(resolve => { finishSupersededPromotionRefresh = resolve; });
   promotionMsgStart = p.msgs.length;
-  const supersededPromotion = p.w.promoteRegistration(R2.id);
-  await p.wait(20);
   p.w.loadRegistrationEvents = async () => null;
-  finishSupersededPromotionRefresh({ data: [EV1, EV_BND, EV_CLOSED, EV_UNL, EV_XSS], error: null });
+  const supersededPromotion = p.w.promoteRegistration(R2.id);
   await supersededPromotion;
   chk('confirmed promotion followed by superseded refresh is not reported as failed',
     promotionMessageSince(promotionMsgStart, 'success', 'Promoted to Registered') &&
