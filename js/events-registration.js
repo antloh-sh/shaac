@@ -28,6 +28,7 @@
     let evRemoveLastFocus  = null;
     let newRegistrationInProgress = false;
     let cancelRegistrationInProgress = false;
+    let cancellationButtonStates = null;
 
     // NRIC / FIN check: format + checksum only (does not prove the person exists).
     // Ported from samliew/singapore-nric. S/T/F/G read the check table from the start;
@@ -574,6 +575,7 @@
         }
         p.innerHTML = html;
         p.classList.remove('hidden');
+        applyCancellationButtonLock();
         if (p.scrollIntoView) p.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
     }
 
@@ -845,6 +847,7 @@
                 ${actions}
             </div>`;
         }).join('');
+        applyCancellationButtonLock();
     }
 
     async function startEditRegistration(id) {
@@ -887,18 +890,32 @@
         setTimeout(() => el.classList.remove('highlight'), 3000);
     }
 
-    function lockCancellationControls() {
+    function applyCancellationButtonLock() {
+        if (!cancelRegistrationInProgress || !cancellationButtonStates) return;
         const buttons = [...document.querySelectorAll('button[onclick]')].filter(button =>
             (button.getAttribute('onclick') || '').includes('promptCancelRegistration(')
         );
-        const originalDisabled = new Map();
         buttons.forEach(button => {
-            originalDisabled.set(button, button.disabled);
+            if (!cancellationButtonStates.has(button)) {
+                cancellationButtonStates.set(button, button.disabled);
+            }
             button.disabled = true;
         });
-        return () => originalDisabled.forEach((wasDisabled, button) => {
-            button.disabled = wasDisabled;
-        });
+    }
+
+    function lockCancellationControls() {
+        cancellationButtonStates = new Map();
+        applyCancellationButtonLock();
+        return () => {
+            const states = cancellationButtonStates;
+            try {
+                if (states) states.forEach((wasDisabled, button) => {
+                    button.disabled = wasDisabled;
+                });
+            } finally {
+                cancellationButtonStates = null;
+            }
+        };
     }
 
     async function promptCancelRegistration(id) {

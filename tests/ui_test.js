@@ -453,10 +453,17 @@ async function makePage(role) {
   p.handlers.get_event_registrations = async () => ({ data: [R1, R2, R3], error: null });
   msgStart = p.msgs.length;
   snapshot = buttonSnapshot();
+  let finishRefreshList;
+  p.handlers.get_event_registrations = () => new Promise(resolve => { finishRefreshList = resolve; });
   p.w.prompt = () => 'Success refresh';
-  await p.w.promptCancelRegistration(R1.id);
+  const successfulCancelWithPendingRefresh = p.w.promptCancelRegistration(R1.id);
+  await p.wait(30);
+  chk('newly rendered cancellation buttons stay disabled during the refresh',
+    cancelButtons().length > 0 && cancelButtons().every(b => b.disabled));
+  finishRefreshList({ data: [R1, R2, R3], error: null });
+  await successfulCancelWithPendingRefresh;
   chk('successful cancellation followed by successful refresh reports success', messageSince(msgStart, 'success', 'Registration cancelled.'));
-  chk('successful refresh restores guard and original button states', guardClear() && buttonsRestored(snapshot));
+  chk('successful refresh restores guard and original button states', guardClear() && buttonsRestored(snapshot) && cancelButtons().every(b => !b.disabled));
 
   await p.w.startEditRegistration(R2.id);
   p.handlers.cancel_event_registration = async () => ({ data: null, error: { message: 'Do not reset edit' } });
