@@ -383,12 +383,22 @@
                 <div id="ev-impact-panel" class="message warn hidden" style="text-align:left;margin-top:12px;">
                     <div style="font-weight:700;margin-bottom:6px;">⚠️ Impact Review — Protected Event Changes</div>
                     <div id="ev-impact-summary" style="font-size:0.9rem;font-weight:400;margin-bottom:10px;"></div>
-                    <label for="ev-change-reason" style="margin-top:4px;">Reason for change (required)</label>
-                    <textarea id="ev-change-reason" rows="2" maxlength="500" placeholder="Enter reason for updating date/time, venue, or closing time"></textarea>
-                    <label style="display:flex;align-items:center;gap:8px;margin:6px 0 0;text-transform:none;letter-spacing:0;font-size:0.92rem;font-weight:600;color:#1c1c1c;cursor:pointer;">
-                        <input type="checkbox" id="ev-impact-confirm" style="width:auto;margin:0;">
-                        I have reviewed the impact and confirm these changes.
-                    </label>
+                    <div id="ev-impact-review-wrap">
+                        <label for="ev-impact-reviewed" style="display:flex;align-items:center;gap:8px;margin:6px 0 0;text-transform:none;letter-spacing:0;font-size:0.92rem;font-weight:600;color:#1c1c1c;cursor:pointer;">
+                            <input type="checkbox" id="ev-impact-reviewed" style="width:auto;margin:0;">
+                            I acknowledge that I have reviewed the impact of these changes.
+                        </label>
+                    </div>
+                    <div id="ev-impact-confirm-wrap">
+                        <label for="ev-impact-confirm" style="display:flex;align-items:center;gap:8px;margin:6px 0 0;text-transform:none;letter-spacing:0;font-size:0.92rem;font-weight:600;color:#1c1c1c;cursor:pointer;">
+                            <input type="checkbox" id="ev-impact-confirm" style="width:auto;margin:0;">
+                            I explicitly confirm these date/time or venue changes.
+                        </label>
+                    </div>
+                    <div id="ev-change-reason-wrap">
+                        <label for="ev-change-reason" style="margin-top:4px;">Administrator reason (required)</label>
+                        <textarea id="ev-change-reason" rows="2" maxlength="500" placeholder="Enter administrator reason for date/time or venue changes"></textarea>
+                    </div>
                 </div>
 
                 <button id="ev-save-btn" onclick="saveEvent()" style="background:#ec4899;">Save event</button>
@@ -419,7 +429,7 @@
 <script src="js/auth.js?v=2026-12-19"></script>
 <script src="js/core.js?v=2026-12-19"></script>
 <script src="js/residents-import.js?v=2026-12-19"></script>
-<script src="js/events-registration.js?v=2026-12-19"></script>
+<script src="js/events-registration.js?v=2026-12-24"></script>
 <script src="js/reports.js?v=2026-12-19"></script>
 <script src="js/members-sync.js?v=2026-12-19"></script>
 <script src="js/activities-etl.js?v=2026-12-19"></script>
