@@ -272,14 +272,12 @@ async function makePage(role) {
   await p.pick(EV_CLOSED); p.w.resetRegistrationForm(); p.handlers.search_residents_for_event = async () => ({ data: [PRIMARY], error: null });
   await p.search(); p.$('rc-0').querySelector('button').click();
   p.handlers.register_for_event = async () => ({ data: { id: 'n', status: 'Registered' }, error: null });
-  p.w.__confirmAnswer = false; p.confirms.length = 0; b = p.callsOf('register_for_event').length;
+  p.w.__confirmAnswer = true; p.confirms.length = 0; b = p.callsOf('register_for_event').length;
   await p.w.submitRegistration();
-  chk('closed event: confirm with the exact wording; Cancel aborts', p.confirms.length === 1 && /^Registration for this event closed on .+ SGT\. Do you want to register this person anyway\?$/.test(p.confirms[0]) && p.callsOf('register_for_event').length === b, p.confirms[0]);
-  p.w.__confirmAnswer = true; p.confirms.length = 0; await p.w.submitRegistration();
-  chk('closed event: OK registers (the server accepts late registrations)', p.callsOf('register_for_event').length === b + 1 && p.confirms.length === 1);
+  chk('closed event: registration is rejected without a bypass prompt or RPC', p.confirms.length === 0 && p.callsOf('register_for_event').length === b && /Registration for this event closed on/.test(p.last().text), p.last().text);
   p.$('reg-sub-new-btn').click(); p.w.resetRegistrationForm(); await p.search(); [...p.w.document.querySelectorAll('#hh-0 .hh-cb')].find(c => c.value === 'S2222222B').click(); p.$('rc-0').querySelector('button').click();
   p.confirms.length = 0; await p.w.submitRegistration();
-  chk('closed event + 2 people: wording says "these 2 people"', /do you want to register these 2 people anyway\?/i.test(p.confirms[0] || ''), p.confirms[0]);
+  chk('closed event + household: all members are rejected before any registration RPC', p.confirms.length === 0 && p.callsOf('register_for_event').length === b && /Registration for this event closed on/.test(p.last().text), p.last().text);
   p.$('reg-sub-new-btn').click(); p.w.resetRegistrationForm(); await p.pick(EV1);
 
   // =============== EVENTS TAB (admin) ===============
