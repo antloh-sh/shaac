@@ -12,6 +12,7 @@ on:
   pull_request:
     branches:
       - antloh-sh-patch-1
+      - main
     paths:
       - 'index.html'
       - 'js/**'
