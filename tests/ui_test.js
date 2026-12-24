@@ -580,6 +580,10 @@ async function makePage(role) {
   await pendingPromotion;
   chk('valid promotion response reports confirmed success',
     promotionMessageSince(promotionMsgStart, 'success', 'Promoted to Registered'));
+  const validPromotionCall = p.callsOf('promote_waitlisted_member')[promotionBefore];
+  chk('promotion calls the existing RPC with the exact registration argument',
+    !!validPromotionCall && validPromotionCall.params.p_reg_id === R2.id &&
+    Object.keys(validPromotionCall.params).join(',') === 'p_reg_id');
   chk('valid promotion restores guard and exact original button states',
     promotionGuardClear() && promotionButtonsRestored(promotionSnapshotBefore));
 
