@@ -5,14 +5,14 @@ const html = fs.readFileSync(PAGE, 'utf8');
 const papaSrc = fs.readFileSync('/tmp/t/node_modules/papaparse/papaparse.min.js', 'utf8');
 const path = require('path');
 const pageDir = path.dirname(PAGE);
-// Load local scripts in their original order; keep excluding remote CDN scripts and auth-config.js.
+// Collect local scripts in their actual index.html loading order; exclude remote CDN scripts and auth-config.js.
 const localScripts = [];
 html.replace(/<script[^>]*\ssrc=["']([^"']+)["'][^>]*><\/script>/g, (m, src) => {
   if (/^(https?:)?\/\//.test(src)) return m;            // remote CDN scripts stay excluded
   const clean = src.split(/[?#]/)[0];                     // strip query string / fragment
   if (clean === 'auth-config.js') return m;               // auth stubbed in beforeParse
   const abs = path.resolve(pageDir, clean);
-  try { localScripts.push(fs.readFileSync(abs, 'utf8')); }
+  try { localScripts.push({ clean, code: fs.readFileSync(abs, 'utf8') }); }
   catch (e) { console.error(`HARNESS ERROR: could not load local script "${clean}" from ${abs}: ${e.message}`); process.exit(2); }
   return m;
 });
@@ -41,6 +41,18 @@ const M_NODOB  = { nric: 'S3333333C', fullnamenative: 'NO DOB PERSON', dateofbir
 const M_ALREADY = { nric: 'S1111111A', fullnamenative: 'ALREADY REGISTERED', dateofbirth: '1950-05-01', gender: 'Male', mobilephone: null, homephone: null, postalcode: '222222', fulladdress: 'same', is_in_boundary: true, membershipstatus: 'Joined' };
 const OUTSIDER = { nric: 'S9999999Z', fullnamenative: 'FAR AWAY', dateofbirth: '1949-09-09', gender: 'Female', mobilephone: '98765432', homephone: null, postalcode: '999999', fulladdress: 'far', is_in_boundary: false, membershipstatus: 'Pending', householdid: null };
 
+function appendClassicScript(doc, code, label) {
+  const parent = doc.body || doc.head || doc.documentElement;
+  if (!parent) {
+    throw new Error(`HARNESS ERROR: no valid parent element available to inject "${label}"`);
+  }
+  const el = doc.createElement('script');
+  el.type = 'text/javascript';
+  el.setAttribute('data-source', label);
+  el.textContent = code;
+  parent.appendChild(el);
+}
+
 async function makePage(role) {
   const calls = [], msgs = [], downloads = [], handlers = {}, logs = [], confirms = [];
   const base = { data: null, error: null };
@@ -62,8 +74,11 @@ async function makePage(role) {
   const dom = new JSDOM(pageHtml, { runScripts: 'dangerously', url: 'https://antloh-sh.github.io/shaac/', pretendToBeVisual: true, virtualConsole: vc,
     beforeParse(w) { w.supabaseClient = supabaseClient; w.resetIdleTimer = () => {}; w.signOut = async () => {};
       w.confirm = t => { confirms.push(t); return w.__confirmAnswer !== false; }; w.prompt = () => ''; w.URL.createObjectURL = b => { w.__blob = b; return 'blob:x'; }; w.URL.revokeObjectURL = () => {};
-      w.HTMLAnchorElement.prototype.click = function () { downloads.push({ name: this.download }); }; w.eval(papaSrc); localScripts.forEach(s => w.eval(s)); } });
-  const w = dom.window; await wait(700);
+      w.HTMLAnchorElement.prototype.click = function () { downloads.push({ name: this.download }); }; } });
+  const w = dom.window;
+  appendClassicScript(w.document, papaSrc, 'papaparse.min.js');
+  localScripts.forEach(s => appendClassicScript(w.document, s.code, s.clean));
+  await wait(700);
   w.showMsg = (text, type) => msgs.push({ text, type });
   const $ = id => w.document.getElementById(id);
   const set = (id, v) => { $(id).value = v; };
@@ -88,10 +103,13 @@ async function makePage(role) {
   // =============== SUB-TABS ===============
   await p.pick(EV1);
   chk('Registration opens on "New Registration" by default', p.vis('reg-sub-new') && !p.vis('reg-sub-list') && p.sub() === 'reg-sub-new');
-  chk('New Registration holds: event picker, past-events box, event info, search, form', p.vis('reg-sub-new') && ['reg-event-select', 'reg-include-past', 'reg-event-info', 'reg-search-input', 'reg-form-box'].every(id => p.$('reg-sub-new').contains(p.$(id))));
+  const sharedRegControls = p.$('reg-event-selector-wrap');
+  chk('shared event selector, past-events box and event info stay above both sub-tabs', sharedRegControls.contains(p.$('reg-event-select')) && sharedRegControls.contains(p.$('reg-include-past')) && sharedRegControls.contains(p.$('reg-event-info')) && !p.$('reg-sub-new').contains(sharedRegControls) && !p.$('reg-sub-list').contains(sharedRegControls));
+  chk('New Registration contains resident search and registration form', p.vis('reg-sub-new') && ['reg-search-input', 'reg-form-box'].every(id => p.$('reg-sub-new').contains(p.$(id))));
   chk('Registrations tab holds: summary, export, list (not the form)', p.$('reg-sub-list').contains(p.$('reg-summary')) && p.$('reg-sub-list').contains(p.$('reg-export-btn')) && p.$('reg-sub-list').contains(p.$('reg-list')) && !p.$('reg-sub-list').contains(p.$('reg-form-box')));
   p.$('reg-sub-list-btn').click();
   chk('switching shows the list with the event name and the 3 registrations', p.vis('reg-sub-list') && !p.vis('reg-sub-new') && /Tea Dance/.test(p.$('reg-list-eventline').textContent) && p.$('reg-list').querySelectorAll('.reg-card').length === 3);
+  chk('shared event controls remain visible and enabled on the Registrations sub-tab', p.vis('reg-event-selector-wrap') && p.vis('reg-event-select') && p.vis('reg-include-past') && p.vis('reg-event-info') && !p.$('reg-event-select').disabled && !p.$('reg-include-past').disabled);
   chk('the active sub-tab button is highlighted', p.$('reg-sub-list-btn').style.background === 'rgb(139, 92, 246)' && p.$('reg-sub-new-btn').style.background !== 'rgb(139, 92, 246)');
   p.set('reg-event-select', EV_UNL.id); p.w.onRegEventChange(); await p.wait(80);
   chk('changing the event returns to "New Registration"', p.sub() === 'reg-sub-new' && p.vis('reg-sub-new'));
@@ -154,7 +172,7 @@ async function makePage(role) {
   chk('3 separate registrations, primary first, in order', rc.length === 3 && rc.map(c => c.params.p_nric).join() === 'S1234567A,S2222222B,S5555555E', rc.map(c => c.params.p_nric).join());
   chk('each member is registered with THEIR OWN details (name, DOB, gender, contact, postal)', rc[1].params.p_fullname === 'LIM MEI LING' && rc[1].params.p_dateofbirth === '1952-02-02' && rc[1].params.p_gender === 'Female' && rc[1].params.p_contactnumber === '92222222' && rc[2].params.p_contactnumber === '63333333', JSON.stringify(rc[1].params));
   chk('dietary + comments from the form are shared by everyone', rc.every(c => c.params.p_dietaryrequirement === 'Halal' && c.params.p_comments === 'sit together'));
-  chk('summary toast lists registered / waitlisted / skipped names; no membership status', p.last().text === 'Registered: TAN AH KOW. Added to the waitlist: LIM MEI LING. Skipped (already registered): TAN JUNIOR.' && p.last().type === 'success', p.last().text);
+  chk('partial-success summary identifies registered / waitlisted / skipped names and uses warning feedback', p.last().text === 'Partial success. Registered: TAN AH KOW. Added to the waitlist: LIM MEI LING. Skipped (already registered): TAN JUNIOR.' && p.last().type === 'warn', p.last().text + ' [' + p.last().type + ']');
   chk('afterwards: form reset, jumped to the Registrations tab, message shown there', p.sub() === 'reg-sub-list' && p.$('reg-nric').value === '' && p.pending() === 0 && /Registered: TAN AH KOW/.test(p.$('reg-list-feedback').textContent));
   chk('the list is refreshed after registering', p.callsOf('get_event_registrations').length >= 3);
   // all fail -> keep the form
@@ -188,7 +206,17 @@ async function makePage(role) {
   chk('"Update details" fills the form in edit mode on the New Registration tab', p.sub() === 'reg-sub-new' && p.$('reg-nric').readOnly && p.$('reg-submit-btn').textContent === 'Save changes' && p.$('reg-fullname').value === 'Reg 2');
   p.handlers.update_event_registration = async () => ({ data: null, error: null }); p.set('reg-contact', '98765432');
   await p.w.submitRegistration();
-  chk('saving an edit calls update_event_registration, then shows the Registrations tab', (p.callsOf('update_event_registration')[0] || { params: {} }).params.p_reg_id === R2.id && p.sub() === 'reg-sub-list' && /updated/.test(p.$('reg-list-feedback').textContent));
+  chk('saving an edit calls update_event_registration, refreshes, then shows persistent success feedback on Registrations', (p.callsOf('update_event_registration')[0] || { params: {} }).params.p_reg_id === R2.id && p.sub() === 'reg-sub-list' && p.$('reg-nric').value === '' && p.$('reg-list-feedback').textContent === 'Registration updated.' && p.last().text === 'Registration updated.' && p.last().type === 'success');
+  // A successful update followed by a null refresh result must show a stale-list warning.
+  p.$('reg-list').querySelector('button[onclick^="startEditRegistration"]').click(); await p.wait(60);
+  const updatesBeforeNullRefresh = p.callsOf('update_event_registration').length;
+  p.handlers.update_event_registration = async () => ({ data: null, error: null });
+  const originalLoadRegistrationEvents = p.w.loadRegistrationEvents;
+  p.w.loadRegistrationEvents = async () => null;
+  await p.w.submitRegistration();
+  chk('successful edit with null refresh result shows stale-list warning, not ordinary success or update failure', p.callsOf('update_event_registration').length === updatesBeforeNullRefresh + 1 && p.sub() === 'reg-sub-list' && p.$('reg-nric').value === '' && p.last().text === 'Registration updated, but the displayed list may be stale. Please refresh the registrations.' && p.last().type === 'warn' && !/Something went wrong|Update failed/i.test(p.last().text));
+  p.w.loadRegistrationEvents = originalLoadRegistrationEvents;
+  await p.w.loadRegistrationEvents();
   // edit straight from the list
   p.$('reg-list').querySelector('button[onclick^="startEditRegistration"]').click(); await p.wait(60);
   chk('Edit button in the list switches to New Registration and fills the form', p.sub() === 'reg-sub-new' && p.$('reg-nric').readOnly && p.$('reg-nric').value === R1.nric);
@@ -257,14 +285,12 @@ async function makePage(role) {
   await p.pick(EV_CLOSED); p.w.resetRegistrationForm(); p.handlers.search_residents_for_event = async () => ({ data: [PRIMARY], error: null });
   await p.search(); p.$('rc-0').querySelector('button').click();
   p.handlers.register_for_event = async () => ({ data: { id: 'n', status: 'Registered' }, error: null });
-  p.w.__confirmAnswer = false; p.confirms.length = 0; b = p.callsOf('register_for_event').length;
+  p.w.__confirmAnswer = true; p.confirms.length = 0; b = p.callsOf('register_for_event').length;
   await p.w.submitRegistration();
-  chk('closed event: confirm with the exact wording; Cancel aborts', p.confirms.length === 1 && /^Registration for this event closed on .+ SGT\. Do you want to register this person anyway\?$/.test(p.confirms[0]) && p.callsOf('register_for_event').length === b, p.confirms[0]);
-  p.w.__confirmAnswer = true; p.confirms.length = 0; await p.w.submitRegistration();
-  chk('closed event: OK registers (the server accepts late registrations)', p.callsOf('register_for_event').length === b + 1 && p.confirms.length === 1);
+  chk('closed event: registration is rejected without a bypass prompt or RPC', p.confirms.length === 0 && p.callsOf('register_for_event').length === b && /Registration for this event closed on/.test(p.last().text), p.last().text);
   p.$('reg-sub-new-btn').click(); p.w.resetRegistrationForm(); await p.search(); [...p.w.document.querySelectorAll('#hh-0 .hh-cb')].find(c => c.value === 'S2222222B').click(); p.$('rc-0').querySelector('button').click();
   p.confirms.length = 0; await p.w.submitRegistration();
-  chk('closed event + 2 people: wording says "these 2 people"', /do you want to register these 2 people anyway\?/i.test(p.confirms[0] || ''), p.confirms[0]);
+  chk('closed event + household: all members are rejected before any registration RPC', p.confirms.length === 0 && p.callsOf('register_for_event').length === b && /Registration for this event closed on/.test(p.last().text), p.last().text);
   p.$('reg-sub-new-btn').click(); p.w.resetRegistrationForm(); await p.pick(EV1);
 
   // =============== EVENTS TAB (admin) ===============
@@ -287,7 +313,9 @@ async function makePage(role) {
   p.w.eval('eventsAdminCache = ' + JSON.stringify([{ ...EV_BND, registration_closes_at: '2026-12-31T02:30:00Z' }])); p.w.editEvent(EV_BND.id);
   chk('edit: radio and closing time come back (UTC shown as SGT 10:30)', p.$('ev-boundary-in').checked && p.$('ev-closes').value === '2026-12-31T10:30', p.$('ev-closes').value);
   await p.w.saveEvent();
-  chk('edit: saving without touching them re-sends the same values', p.callsOf('upsert_event')[2].params.p_registration_closes_at === '2026-12-31T02:30:00.000Z' && p.callsOf('upsert_event')[2].params.p_in_boundary_only === true && p.callsOf('upsert_event')[2].params.p_id === EV_BND.id);
+  const unchangedEdit = p.callsOf('upsert_event')[2].params;
+  const expectedClosingTime = Date.parse('2026-12-31T02:30:00Z');
+  chk('edit: closing timestamp is semantically unchanged, boundary flag stays true and correct event ID is sent', Number.isFinite(Date.parse(unchangedEdit.p_registration_closes_at)) && Date.parse(unchangedEdit.p_registration_closes_at) === expectedClosingTime && unchangedEdit.p_in_boundary_only === true && unchangedEdit.p_id === EV_BND.id, JSON.stringify(unchangedEdit));
   p.w.eval('eventsAdminCache = ' + JSON.stringify([EV1])); p.w.editEvent(EV1.id);
   chk('edit an event with no closing date: field empty, radio "Open to all"', p.$('ev-closes').value === '' && p.$('ev-boundary-all').checked);
   p.w.resetEventForm();
@@ -347,14 +375,330 @@ async function makePage(role) {
   await s.pick(EV1); s.$('reg-sub-list-btn').click();
   chk('staff: list visible, no Promote button', s.$('reg-list').querySelectorAll('.reg-card').length === 3 && s.$('reg-list').querySelectorAll('button[onclick^="promoteRegistration"]').length === 0);
   chk('names/comments are escaped in the list', !p.$('reg-list').querySelector('a') && !p.$('reg-list').querySelector('img'));
+  // ---- 4E cancellation reliability ----
+  const cancelButtons = () => [...p.w.document.querySelectorAll('button[onclick]')]
+    .filter(b => (b.getAttribute('onclick') || '').includes('promptCancelRegistration('));
+  const buttonSnapshot = () => cancelButtons().map(b => ({ button: b, disabled: b.disabled }));
+  const buttonsRestored = snapshot => snapshot.every(x => x.button.disabled === x.disabled);
+  const guardClear = () => p.w.eval('cancelRegistrationInProgress') === false;
+  const messageSince = (start, type, phrase) => p.msgs.slice(start).some(m =>
+    (!type || m.type === type) && m.text.includes(phrase)
+  );
   p.handlers.cancel_event_registration = async () => ({ data: null, error: null });
-  p.w.prompt = () => '   '; await p.w.promptCancelRegistration(R1.id);
-  chk('cancel with a blank reason sends nothing; message appears on the Registrations tab', p.callsOf('cancel_event_registration').length === 0 && /reason is required/.test(p.$('reg-list-feedback').textContent));
-  p.w.prompt = () => 'Unwell'; await p.w.promptCancelRegistration(R1.id);
-  chk('cancel with a reason sends it', (p.callsOf('cancel_event_registration')[0] || { params: {} }).params.p_reason === 'Unwell');
-  p.handlers.promote_waitlisted_member = async () => ({ data: { status: 'Registered', over_capacity: true }, error: null });
+
+  let before = p.callsOf('cancel_event_registration').length;
+  let msgStart = p.msgs.length;
+  let snapshot = buttonSnapshot();
+  if (snapshot.length) snapshot[0].button.disabled = true;
+  snapshot = buttonSnapshot();
+  p.w.prompt = () => null;
+  await p.w.promptCancelRegistration(R1.id);
+  chk('prompt cancellation sends no RPC', p.callsOf('cancel_event_registration').length === before);
+  chk('prompt cancellation restores every button original disabled state', buttonsRestored(snapshot));
+  chk('prompt cancellation restores cancellation guard', guardClear());
+  chk('prompt cancellation produces no success notification', !messageSince(msgStart, 'success', 'Registration cancelled'));
+
+  for (const [label, reason] of [['empty', ''], ['whitespace-only', '     ']]) {
+    before = p.callsOf('cancel_event_registration').length;
+    msgStart = p.msgs.length;
+    snapshot = buttonSnapshot();
+    p.w.prompt = () => reason;
+    await p.w.promptCancelRegistration(R1.id);
+    chk(label + ' reason sends no RPC and reports validation', p.callsOf('cancel_event_registration').length === before &&
+      messageSince(msgStart, 'error', 'A cancellation reason is required.'));
+    chk(label + ' reason restores guard and exact button states', guardClear() && buttonsRestored(snapshot));
+  }
+
+  before = p.callsOf('cancel_event_registration').length;
+  p.w.prompt = () => '  Unwell  ';
+  await p.w.promptCancelRegistration(R1.id);
+  const validCall = p.callsOf('cancel_event_registration')[before];
+  chk('valid cancellation sends correct registration ID and trimmed reason',
+    !!validCall && validCall.params.p_reg_id === R1.id && validCall.params.p_reason === 'Unwell');
+
+  msgStart = p.msgs.length;
+  snapshot = buttonSnapshot();
+  p.handlers.cancel_event_registration = async () => ({ data: null, error: { message: 'Cancellation denied' } });
+  p.w.prompt = () => 'Denied';
+  await p.w.promptCancelRegistration(R1.id);
+  chk('returned RPC error is reported without success',
+    messageSince(msgStart, 'error', 'Cancellation denied') && !messageSince(msgStart, 'success', 'Registration cancelled'));
+  chk('returned RPC error restores guard and exact button states', guardClear() && buttonsRestored(snapshot));
+
+  msgStart = p.msgs.length;
+  snapshot = buttonSnapshot();
+  p.handlers.cancel_event_registration = async () => { throw new Error('Simulated cancellation exception'); };
+  p.w.prompt = () => 'Throw';
+  await p.w.promptCancelRegistration(R1.id);
+  chk('thrown RPC exception is reported without success',
+    messageSince(msgStart, 'error', 'Simulated cancellation exception') && !messageSince(msgStart, 'success', 'Registration cancelled'));
+  chk('thrown RPC exception restores guard and exact button states', guardClear() && buttonsRestored(snapshot));
+
+  for (const [label, response] of [['missing response', undefined], ['malformed response', { data: null }], ['unexpected data', { data: [], error: null }]]) {
+    msgStart = p.msgs.length;
+    snapshot = buttonSnapshot();
+    p.handlers.cancel_event_registration = async () => response;
+    p.w.prompt = () => 'Malformed';
+    await p.w.promptCancelRegistration(R1.id);
+    chk(label + ' is rejected without success', messageSince(msgStart, 'error', 'Unexpected response') &&
+      !messageSince(msgStart, 'success', 'Registration cancelled'));
+    chk(label + ' restores guard and exact button states', guardClear() && buttonsRestored(snapshot));
+  }
+
+  let finishCancel;
+  p.handlers.cancel_event_registration = () => new Promise(resolve => { finishCancel = resolve; });
+  p.w.prompt = () => 'Duplicate invocation';
+  before = p.callsOf('cancel_event_registration').length;
+  snapshot = buttonSnapshot();
+  const firstCancel = p.w.promptCancelRegistration(R1.id);
+  await Promise.resolve();
+  await p.w.promptCancelRegistration(R1.id);
+  chk('duplicate invocation while pending sends only one RPC',
+    p.callsOf('cancel_event_registration').length === before + 1);
+  chk('guard and cancellation buttons remain locked while pending',
+    p.w.eval('cancelRegistrationInProgress') === true && cancelButtons().every(b => b.disabled));
+  finishCancel({ data: null, error: null });
+  msgStart = p.msgs.length;
+  await firstCancel;
+  chk('valid null-data response is accepted and guard restored', guardClear());
+  chk('successful cancellation restores original button states', buttonsRestored(snapshot));
+
+  p.handlers.cancel_event_registration = async () => ({ data: null, error: null });
+  p.handlers.get_active_events = async params => ({ data: params.include_past ? [EV1, EV_BND, EV_CLOSED, EV_UNL, EV_XSS, EV_PAST] : [EV1, EV_BND, EV_CLOSED, EV_UNL, EV_XSS], error: null });
+  p.handlers.get_event_registrations = async () => ({ data: [R1, R2, R3], error: null });
+  msgStart = p.msgs.length;
+  snapshot = buttonSnapshot();
+  let finishRefreshList;
+  p.handlers.get_event_registrations = () => new Promise(resolve => { finishRefreshList = resolve; });
+  p.w.prompt = () => 'Success refresh';
+  const successfulCancelWithPendingRefresh = p.w.promptCancelRegistration(R1.id);
+  await p.wait(30);
+  chk('newly rendered cancellation buttons stay disabled during the refresh',
+    cancelButtons().length > 0 && cancelButtons().every(b => b.disabled));
+  finishRefreshList({ data: [R1, R2, R3], error: null });
+  await successfulCancelWithPendingRefresh;
+  // Restore the shared mock before subsequent cancellation and promotion scenarios.
+  p.handlers.get_event_registrations = async () => ({ data: [R1, R2, R3], error: null });
+  chk('successful cancellation followed by successful refresh reports success', messageSince(msgStart, 'success', 'Registration cancelled.'));
+  chk('successful refresh restores guard and original button states', guardClear() && buttonsRestored(snapshot) && cancelButtons().every(b => !b.disabled));
+
+  await p.w.startEditRegistration(R2.id);
+  p.handlers.cancel_event_registration = async () => ({ data: null, error: { message: 'Do not reset edit' } });
+  p.w.prompt = () => 'Failure while editing';
+  await p.w.promptCancelRegistration(R1.id);
+  chk('failed cancellation preserves matching edit form',
+    p.w.eval('editingRegId') === R2.id && p.$('reg-fullname').value === R2.fullname);
+  p.handlers.cancel_event_registration = async () => ({ data: null, error: null });
+  p.w.prompt = () => 'Confirmed different registration';
+  await p.w.promptCancelRegistration(R1.id);
+  chk('cancelling a different registration does not reset the current edit form',
+    p.w.eval('editingRegId') === R2.id && p.$('reg-fullname').value === R2.fullname);
+  p.w.prompt = () => 'Cancel edited registration';
+  await p.w.promptCancelRegistration(R2.id);
+  chk('confirmed cancellation resets the matching edit form', p.w.eval('editingRegId') === null);
+
+  p.handlers.get_active_events = async () => ({ data: null, error: { message: 'Simulated event refresh failure' } });
+  msgStart = p.msgs.length;
+  p.w.prompt = () => 'Event refresh failure';
+  await p.w.promptCancelRegistration(R1.id);
+  chk('confirmed cancellation remains successful after event-list refresh failure',
+    messageSince(msgStart, 'warn', 'Registration cancelled successfully') &&
+    messageSince(msgStart, 'warn', 'displayed list may be outdated'));
+  chk('event-list refresh failure restores guard', guardClear());
+
+  p.handlers.get_active_events = async params => ({ data: params.include_past ? [EV1, EV_BND, EV_CLOSED, EV_UNL, EV_XSS, EV_PAST] : [EV1, EV_BND, EV_CLOSED, EV_UNL, EV_XSS], error: null });
+  p.handlers.get_event_registrations = async () => ({ data: null, error: { message: 'Simulated registration refresh failure' } });
+  msgStart = p.msgs.length;
+  p.w.prompt = () => 'Registration refresh failure';
+  await p.w.promptCancelRegistration(R1.id);
+  chk('confirmed cancellation remains successful after registration-list refresh failure',
+    messageSince(msgStart, 'warn', 'Registration cancelled successfully'));
+  chk('registration-list failure feedback is separate and guard restored',
+    p.$('reg-list-feedback').textContent.includes('Could not load registrations') && guardClear());
+
+  const realLoadRegistrationEvents = p.w.loadRegistrationEvents;
+  p.w.loadRegistrationEvents = async () => null;
+  msgStart = p.msgs.length;
+  p.w.prompt = () => 'Superseded refresh';
+  await p.w.promptCancelRegistration(R1.id);
+  chk('superseded refresh warns list may be outdated without claiming refresh success',
+    messageSince(msgStart, 'warn', 'superseded by another request') &&
+    !messageSince(msgStart, 'success', 'Registration cancelled'));
+  chk('superseded refresh restores guard', guardClear());
+  p.w.loadRegistrationEvents = realLoadRegistrationEvents;
+
+  await p.pick(EV1);
+  let finishOldList;
+  let registrationReads = 0;
+  p.handlers.get_event_registrations = () => {
+    registrationReads++;
+    return registrationReads === 1
+      ? new Promise(resolve => { finishOldList = resolve; })
+      : Promise.resolve({ data: [R2], error: null });
+  };
+  const oldListRequest = p.w.loadRegistrations();
+  await Promise.resolve();
+  p.set('reg-event-select', EV_UNL.id);
+  p.w.onRegEventChange();
+  await p.wait(80);
+  finishOldList({ data: [R1], error: null });
+  await oldListRequest;
+  chk('stale registration response cannot overwrite current event list',
+    p.w.eval('regSelectedEventId') === EV_UNL.id &&
+    p.w.eval('regListCache.map(r => r.id).join(",")') === R2.id);
+
+  p.set('reg-event-select', EV1.id);
+  p.w.onRegEventChange();
+  await p.wait(40);
+  p.handlers.get_active_events = async () => ({ data: [EV_BND, EV_CLOSED, EV_UNL, EV_XSS], error: null });
+  const missingSelectedResult = await p.w.loadRegistrationEvents();
+  chk('selected event missing from refreshed cache is not treated as success', missingSelectedResult === false);
+
+  p.handlers.get_active_events = async params => ({ data: params.include_past ? [EV1, EV_BND, EV_CLOSED, EV_UNL, EV_XSS, EV_PAST] : [EV1, EV_BND, EV_CLOSED, EV_UNL, EV_XSS], error: null });
+  p.handlers.get_event_registrations = async () => ({ data: [R1, R2, R3], error: null });
+  await p.pick(EV1);
+  p.$('reg-sub-list-btn').click();
+  // ---- 4F waitlist promotion reliability ----
+  const promotionButtons = () => [...p.w.document.querySelectorAll('button[onclick]')]
+    .filter(b => (b.getAttribute('onclick') || '').includes('promoteRegistration('));
+  const promotionSnapshot = () => promotionButtons().map(b => ({ button: b, disabled: b.disabled }));
+  const promotionButtonsRestored = snapshot => snapshot.every(x => x.button.disabled === x.disabled);
+  const promotionGuardClear = () => p.w.eval('promotionInProgress') === false;
+  const promotionMessageSince = (start, type, phrase) => p.msgs.slice(start).some(m =>
+    (!type || m.type === type) && m.text.includes(phrase)
+  );
+  const promotionCallCount = () => p.callsOf('promote_waitlisted_member').length;
+  const validPromotion = { data: { status: 'Registered', over_capacity: false }, error: null };
+
+  let promotionBefore = promotionCallCount();
+  let promotionMsgStart = p.msgs.length;
+  let promotionSnapshotBefore = promotionSnapshot();
+  if (promotionSnapshotBefore.length) promotionSnapshotBefore[0].button.disabled = true;
+  promotionSnapshotBefore = promotionSnapshot();
+  p.confirms.length = 0;
+  p.w.confirm = t => { p.confirms.push(t); return p.w.__confirmAnswer !== false; };
+  p.w.__confirmAnswer = false;
   await p.w.promoteRegistration(R2.id);
-  chk('promote warns when the event is over capacity', /over its capacity/.test(p.$('reg-list-feedback').textContent));
+  chk('promotion confirmation cancelled sends no RPC', promotionCallCount() === promotionBefore);
+  chk('promotion retains the explicit confirmation prompt',
+    p.confirms.includes('Promote this person from the waitlist to Registered?'));
+  chk('promotion confirmation cancelled restores original button states and guard',
+    promotionButtonsRestored(promotionSnapshotBefore) && promotionGuardClear());
+  chk('promotion confirmation cancelled reports no success',
+    !promotionMessageSince(promotionMsgStart, 'success', 'Promoted to Registered'));
+
+  p.w.__confirmAnswer = true;
+  p.handlers.promote_waitlisted_member = () => new Promise(resolve => { finishPromotion = resolve; });
+  promotionBefore = promotionCallCount();
+  promotionSnapshotBefore = promotionSnapshot();
+  let finishPromotion;
+  const pendingPromotion = p.w.promoteRegistration(R2.id);
+  await Promise.resolve();
+  await p.w.promoteRegistration(R2.id);
+  chk('duplicate promotion invocation while pending sends exactly one RPC',
+    promotionCallCount() === promotionBefore + 1);
+  chk('promotion buttons are disabled while RPC is pending',
+    promotionButtons().length > 0 && promotionButtons().every(b => b.disabled));
+  finishPromotion(validPromotion);
+  await pendingPromotion;
+  chk('valid promotion response reports confirmed success',
+    promotionMessageSince(promotionMsgStart, 'success', 'Promoted to Registered'));
+  const validPromotionCall = p.callsOf('promote_waitlisted_member')[promotionBefore];
+  chk('promotion calls the existing RPC with the exact registration argument',
+    !!validPromotionCall && validPromotionCall.params.p_reg_id === R2.id &&
+    Object.keys(validPromotionCall.params).join(',') === 'p_reg_id');
+  chk('valid promotion restores guard and exact original button states',
+    promotionGuardClear() && promotionButtonsRestored(promotionSnapshotBefore));
+
+  const invalidPromotionResponses = [
+    ['missing response', undefined],
+    ['malformed response', { data: { status: 'Registered' }, error: null }],
+    ['unexpected status', { data: { status: 'Waitlisted', over_capacity: false }, error: null }],
+    ['unexpected over_capacity true', { data: { status: 'Registered', over_capacity: true }, error: null }],
+    ['unexpected over_capacity type', { data: { status: 'Registered', over_capacity: 'false' }, error: null }]
+  ];
+  for (const [label, response] of invalidPromotionResponses) {
+    promotionMsgStart = p.msgs.length;
+    promotionSnapshotBefore = promotionSnapshot();
+    p.handlers.promote_waitlisted_member = async () => response;
+    await p.w.promoteRegistration(R2.id);
+    chk(label + ' is rejected without false success',
+      promotionMessageSince(promotionMsgStart, 'error', 'Unexpected') &&
+      !promotionMessageSince(promotionMsgStart, 'success', 'Promoted to Registered'));
+    chk(label + ' restores promotion guard and button states',
+      promotionGuardClear() && promotionButtonsRestored(promotionSnapshotBefore));
+  }
+
+  promotionMsgStart = p.msgs.length;
+  promotionSnapshotBefore = promotionSnapshot();
+  p.handlers.promote_waitlisted_member = async () => ({ data: null, error: { message: 'Promotion denied' } });
+  await p.w.promoteRegistration(R2.id);
+  chk('promotion RPC error is reported without success',
+    promotionMessageSince(promotionMsgStart, 'error', 'Promotion denied') &&
+    !promotionMessageSince(promotionMsgStart, 'success', 'Promoted to Registered'));
+  chk('promotion RPC error restores guard and buttons',
+    promotionGuardClear() && promotionButtonsRestored(promotionSnapshotBefore));
+
+  promotionMsgStart = p.msgs.length;
+  promotionSnapshotBefore = promotionSnapshot();
+  p.handlers.promote_waitlisted_member = async () => { throw new Error('Simulated promotion exception'); };
+  await p.w.promoteRegistration(R2.id);
+  chk('thrown promotion exception is reported without success',
+    promotionMessageSince(promotionMsgStart, 'error', 'Simulated promotion exception') &&
+    !promotionMessageSince(promotionMsgStart, 'success', 'Promoted to Registered'));
+  chk('thrown promotion exception restores guard and buttons',
+    promotionGuardClear() && promotionButtonsRestored(promotionSnapshotBefore));
+
+  // The live RPC reports capacity exhaustion through its error message.
+  promotionMsgStart = p.msgs.length;
+  promotionSnapshotBefore = promotionSnapshot();
+  p.handlers.promote_waitlisted_member = async () => ({
+    data: null,
+    error: { message: 'Cannot promote: event capacity 10 is full (10 Registered).' }
+  });
+  await p.w.promoteRegistration(R2.id);
+  chk('capacity-full RPC error displays the live database capacity explanation without false success',
+    promotionMessageSince(promotionMsgStart, 'error', 'event capacity 10 is full (10 Registered)') &&
+    !promotionMessageSince(promotionMsgStart, 'success', 'Promoted to Registered'));
+  chk('capacity-full RPC error restores promotion guard and button states',
+    promotionGuardClear() && promotionButtonsRestored(promotionSnapshotBefore));
+
+  p.handlers.promote_waitlisted_member = async () => validPromotion;
+  let finishPromotionRefresh;
+  p.handlers.get_active_events = () => new Promise(resolve => { finishPromotionRefresh = resolve; });
+  promotionMsgStart = p.msgs.length;
+  promotionSnapshotBefore = promotionSnapshot();
+  const confirmedPromotionWithPendingRefresh = p.w.promoteRegistration(R2.id);
+  await p.wait(20);
+  p.w.renderRegistrations();
+  const newlyRenderedPromotionButtons = promotionButtons();
+  chk('newly rendered promotion buttons remain disabled during pending refresh',
+    newlyRenderedPromotionButtons.length > 0 && newlyRenderedPromotionButtons.every(b => b.disabled));
+  finishPromotionRefresh({ data: null, error: { message: 'Simulated promotion refresh failure' } });
+  await confirmedPromotionWithPendingRefresh;
+  chk('newly rendered promotion buttons restore their original enabled state after completion',
+    newlyRenderedPromotionButtons.length > 0 && newlyRenderedPromotionButtons.every(b => !b.disabled));
+  chk('confirmed promotion remains successful when event refresh fails',
+    promotionMessageSince(promotionMsgStart, 'success', 'Promoted to Registered') &&
+    promotionMessageSince(promotionMsgStart, 'warn', 'Promotion was successful'));
+  chk('promotion refresh failure restores guard and original buttons',
+    promotionGuardClear() && promotionButtonsRestored(promotionSnapshotBefore));
+
+  p.handlers.get_active_events = async params => ({ data: params.include_past ? [EV1, EV_BND, EV_CLOSED, EV_UNL, EV_XSS, EV_PAST] : [EV1, EV_BND, EV_CLOSED, EV_UNL, EV_XSS], error: null });
+  promotionMsgStart = p.msgs.length;
+  p.w.loadRegistrationEvents = async () => null;
+  const supersededPromotion = p.w.promoteRegistration(R2.id);
+  await supersededPromotion;
+  chk('confirmed promotion followed by superseded refresh is not reported as failed',
+    promotionMessageSince(promotionMsgStart, 'success', 'Promoted to Registered') &&
+    promotionMessageSince(promotionMsgStart, 'warn', 'superseded by another request') &&
+    !promotionMessageSince(promotionMsgStart, 'error', 'Promotion'));
+  chk('superseded promotion refresh restores guard and buttons', promotionGuardClear());
+  p.w.loadRegistrationEvents = realLoadRegistrationEvents;
+  p.handlers.get_active_events = async params => ({ data: params.include_past ? [EV1, EV_BND, EV_CLOSED, EV_UNL, EV_XSS, EV_PAST] : [EV1, EV_BND, EV_CLOSED, EV_UNL, EV_XSS], error: null });
+
+  // Restore a valid response for subsequent 4C/4D/4E regression checks.
+  p.handlers.promote_waitlisted_member = async () => validPromotion;
   p.handlers.export_event_registrations = async () => ({ data: [{ event_description: 'Tea Dance', event_date: TOM, registration_closes_sgt: '31 Dec 2026 10:30', nric: 'S1111111A', fullname: 'Reg One', age_on_event_date: 75, gender: 'Male', contactnumber: '+65 9123 4567', postalcode: '111111', dietaryrequirement: 'Regular', comments: '=HYPERLINK("http://evil")', status: 'Registered', cancellation_reason: null, outside_boundary: false, membership_status: 'Joined', household_id: HH1, registered_at: '2026-01-01' }], error: null });
   await p.w.exportEventRegistrationsCSV(); const csvOut = await p.readBlob();
   chk('export: file named after the event', p.downloads.length === 1 && /^Registrations_Tea_Dance_/.test(p.downloads[0].name));

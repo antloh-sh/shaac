@@ -60,8 +60,8 @@
 
         <div id="nav-tabs" class="tab-nav">
             <button id="search-tab-btn"   class="active"  onclick="switchTab('search-section')">🔍 Search</button>
-            <button id="register-tab-btn" class="hidden"  onclick="switchTab('register-section')">📝 Registration</button>
-            <button id="events-tab-btn"   class="hidden"  onclick="switchTab('events-section')">🎉 Events</button>
+            <button id="register-tab-btn" class="hidden"  onclick="switchTab('register-section')">📝 Event Registrations</button>
+            <button id="events-tab-btn"   class="hidden"  onclick="switchTab('events-section')">🎉 Events Management</button>
             <button id="activity-tab-btn" class="hidden"  onclick="switchTab('activity-section')">📊 Reports</button>
             <button id="admin-tab-btn"    class="hidden"  onclick="switchTab('etl-section')">⚙️ Members</button>
             <button id="etl-tab-btn"      class="hidden"  onclick="switchTab('activities-etl-section')">📥 Activities</button>
@@ -213,7 +213,7 @@
 
             <button id="importBtn" onclick="runRPCImportBoth()" style="background:#16a34a;">Upload &amp; Sync</button>
 
-                        <div style="margin-top:28px;padding-top:20px;border-top:2px solid #e2e8f0;">
+            <div style="margin-top:28px;padding-top:20px;border-top:2px solid #e2e8f0;">
                 <h3 style="font-size:1.15rem;">👥 Residents List (for Events)</h3>
                 <p style="color:#64748b; font-size:0.95rem; margin:0 0 14px;">Used by Event Registration search. Importing <strong>replaces the entire list</strong>: Pending, Withdrawn and Terminated people come from the CSV, and Joined members come from the member records. Registrations for past events are not affected.</p>
                 <div class="drop-zone" onclick="document.getElementById('csvResidents').click()">
@@ -260,15 +260,8 @@
         <div id="register-section" class="hidden">
             <h3>📝 Event Registration</h3>
 
-            <div style="display:flex;gap:6px;margin-bottom:18px;">
-                <button id="reg-sub-new-btn" onclick="switchRegSubTab('reg-sub-new')"
-                    style="flex:1;margin-top:0;padding:10px 6px;font-size:0.85rem;background:#8b5cf6;color:white;border:none;border-radius:8px;cursor:pointer;font-weight:bold;">➕ New Registration</button>
-                <button id="reg-sub-list-btn" onclick="switchRegSubTab('reg-sub-list')"
-                    style="flex:1;margin-top:0;padding:10px 6px;font-size:0.85rem;background:#e2e8f0;color:#475569;border:none;border-radius:8px;cursor:pointer;font-weight:bold;">📋 Registrations</button>
-            </div>
-
-            <!-- ── Sub-tab A: New Registration ── -->
-            <div id="reg-sub-new">
+            <!-- ── Shared Event Selection (above registration tabs & sections) ── -->
+            <div id="reg-event-selector-wrap">
                 <label>Event</label>
                 <select id="reg-event-select" onchange="onRegEventChange()">
                     <option value="" disabled selected>-- Loading events... --</option>
@@ -278,7 +271,17 @@
                     <label for="reg-include-past" style="margin:0;text-transform:none;letter-spacing:0;font-size:0.9rem;cursor:pointer;">Include past events (view / export only)</label>
                 </div>
                 <div id="reg-event-info" class="panel hidden"></div>
+            </div>
 
+            <div style="display:flex;gap:6px;margin-bottom:18px;">
+                <button id="reg-sub-new-btn" onclick="switchRegSubTab('reg-sub-new')"
+                    style="flex:1;margin-top:0;padding:10px 6px;font-size:0.85rem;background:#8b5cf6;color:white;border:none;border-radius:8px;cursor:pointer;font-weight:bold;">➕ New Registrations</button>
+                <button id="reg-sub-list-btn" onclick="switchRegSubTab('reg-sub-list')"
+                    style="flex:1;margin-top:0;padding:10px 6px;font-size:0.85rem;background:#e2e8f0;color:#475569;border:none;border-radius:8px;cursor:pointer;font-weight:bold;">📋 Current Registrations</button>
+            </div>
+
+            <!-- ── Sub-tab A: New Registrations ── -->
+            <div id="reg-sub-new">
                 <div id="reg-entry-box" class="hidden">
                     <label>Find a resident</label>
                     <input type="text" id="reg-search-input" placeholder="Name, NRIC or phone number" maxlength="100" autocomplete="off">
@@ -324,9 +327,9 @@
                 </div>
             </div>
 
-            <!-- ── Sub-tab B: Registrations ── -->
+            <!-- ── Sub-tab B: Current Registrations ── -->
             <div id="reg-sub-list" class="hidden">
-                <div id="reg-list-empty" class="empty-state">Choose an event on the New Registration tab first.</div>
+                <div id="reg-list-empty" class="empty-state">Choose an event above first.</div>
                 <div id="reg-list-wrap" class="hidden">
                     <div id="reg-list-eventline" style="margin-bottom:6px;"></div>
                     <div id="reg-summary" class="sub" style="margin-bottom:8px;"></div>
@@ -339,7 +342,7 @@
 
         <!-- ── TAB: Events (admin only) ── -->
         <div id="events-section" class="hidden">
-            <h3>🎉 Events</h3>
+            <h3>🎉 Events Management</h3>
             <div class="panel">
                 <h4 id="ev-form-title" style="margin:0 0 6px;">New event</h4>
                 <label>Description</label>
@@ -375,6 +378,29 @@
                     <label for="ev-unlimited" style="margin:0;text-transform:none;letter-spacing:0;font-size:0.95rem;cursor:pointer;">Unlimited</label>
                 </div>
                 <input type="number" id="ev-capacity" min="1" max="998" placeholder="Maximum number of attendees" class="hidden">
+
+                <!-- Stage 1: Impact Review & Reason Panel (shown only when editing an event with registration_started_at and protected changes) -->
+                <div id="ev-impact-panel" class="message warn hidden" style="text-align:left;margin-top:12px;">
+                    <div style="font-weight:700;margin-bottom:6px;">⚠️ Impact Review — Protected Event Changes</div>
+                    <div id="ev-impact-summary" style="font-size:0.9rem;font-weight:400;margin-bottom:10px;"></div>
+                    <div id="ev-impact-review-wrap">
+                        <label for="ev-impact-reviewed" style="display:flex;align-items:center;gap:8px;margin:6px 0 0;text-transform:none;letter-spacing:0;font-size:0.92rem;font-weight:600;color:#1c1c1c;cursor:pointer;">
+                            <input type="checkbox" id="ev-impact-reviewed" style="width:auto;margin:0;">
+                            I acknowledge that I have reviewed the impact of these changes.
+                        </label>
+                    </div>
+                    <div id="ev-impact-confirm-wrap">
+                        <label for="ev-impact-confirm" style="display:flex;align-items:center;gap:8px;margin:6px 0 0;text-transform:none;letter-spacing:0;font-size:0.92rem;font-weight:600;color:#1c1c1c;cursor:pointer;">
+                            <input type="checkbox" id="ev-impact-confirm" style="width:auto;margin:0;">
+                            I explicitly confirm these date/time or venue changes.
+                        </label>
+                    </div>
+                    <div id="ev-change-reason-wrap">
+                        <label for="ev-change-reason" style="margin-top:4px;">Administrator reason (required)</label>
+                        <textarea id="ev-change-reason" rows="2" maxlength="500" placeholder="Enter administrator reason for date/time or venue changes"></textarea>
+                    </div>
+                </div>
+
                 <button id="ev-save-btn" onclick="saveEvent()" style="background:#ec4899;">Save event</button>
                 <button id="ev-cancel-edit-btn" class="secondary-btn hidden" onclick="resetEventForm()">Cancel edit</button>
                 <div id="ev-feedback" class="message hidden"></div>
@@ -384,7 +410,7 @@
                 <input type="checkbox" id="ev-show-past" style="width:auto;margin:0;cursor:pointer;" onchange="loadEventsAdmin()">
                 <label for="ev-show-past" style="margin:0;text-transform:none;letter-spacing:0;font-size:0.95rem;cursor:pointer;">Show past events</label>
             </div>
-            <div id="events-list"></div>
+            <div id="events-list" tabindex="-1"></div>
         </div>
 
         <button onclick="signOut()" class="logout-btn">Sign Out</button>
@@ -400,120 +426,27 @@
     </div>
 </div>
 
-<script>
-    // ───────── Residents import (Members tab, admin) ─────────
-    function parseDobToISO(v) {
-        const s = String(v || '').trim();
-        let y, m, d, match;
-        if ((match = s.match(/^(\d{1,2})-([A-Za-z]{3})-(\d{4})$/))) {
-            const idx = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'].indexOf(match[2].toLowerCase());
-            if (idx < 0) return '';
-            d = +match[1]; m = idx + 1; y = +match[3];
-        } else if ((match = s.match(/^(\d{4})-(\d{2})-(\d{2})$/))) {
-            y = +match[1]; m = +match[2]; d = +match[3];
-        } else { return ''; }
-        const dt = new Date(Date.UTC(y, m - 1, d));
-        if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d) return '';
-        return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
-    }
+<!-- Event removal confirmation (Stage 1 Sub-task 4B) -->
+<div id="ev-remove-modal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="ev-remove-modal-title" aria-describedby="ev-remove-modal-warning" tabindex="-1" onclick="if (event.target === this) closeEventRemovalModal()">
+    <div class="modal-body" onclick="event.stopPropagation()">
+        <h3 id="ev-remove-modal-title" style="margin:0 0 10px;">Remove this event?</h3>
+        <div id="ev-remove-details" class="panel" style="margin-bottom:12px;"></div>
+        <div id="ev-remove-modal-warning" class="message warn" style="text-align:left;margin-top:0;font-weight:400;">
+            <div style="font-weight:700;">This event will no longer appear in the active event listings.</div>
+            <div style="margin-top:6px;">Existing registrations are retained and their individual statuses will not be changed.</div>
+        </div>
+        <div id="ev-remove-error" class="message error hidden" role="alert" style="text-align:left;"></div>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:14px;">
+            <button type="button" id="ev-remove-cancel-btn" class="secondary-btn" style="width:auto;flex:1 1 140px;margin-top:0;" onclick="closeEventRemovalModal()">Cancel</button>
+            <button type="button" id="ev-remove-confirm-btn" style="width:auto;flex:1 1 140px;margin-top:0;background:#dc2626;" onclick="confirmEventRemoval()">Confirm removal</button>
+        </div>
+    </div>
+</div>
 
-    // Only the NRIC and a name are compulsory per row. Everything else is optional; an unreadable date of birth is sent blank.
-    function parseResidentsCSV(file) {
-        return new Promise((resolve, reject) => {
-            Papa.parse(file, {
-                header: true, skipEmptyLines: true,
-                transformHeader: h => String(h).replace(/^\uFEFF/, '').trim(),
-                complete(results) {
-                    const found = (results.meta && results.meta.fields) ? results.meta.fields : [];
-                    const missing = ['NRIC', 'MembershipStatus'].filter(c => !found.includes(c));   // the status decides who comes from the CSV
-                    // The English name is in FullName. NativeName (native-script name) is usually blank, so it is only a fallback.
-                    if (!found.includes('FullName') && !found.includes('NativeName')) missing.push('FullName');
-                    if (missing.length) {
-                        reject(new Error(`This CSV is missing required columns: ${missing.join(', ')}. Found: [${found.join(', ') || 'none'}]. Is this the correct file?`));
-                        return;
-                    }
-                    // One entry per NRIC; the last row wins (the database applies the same rule).
-                    const people = new Map();
-                    let validRows = 0, skippedNoId = 0;
-                    results.data.forEach(r => {
-                        const g = k => (r[k] !== undefined && r[k] !== null) ? String(r[k]).trim() : '';
-                        const nric = g('NRIC').toUpperCase();
-                        const name = g('FullName') || g('NativeName');
-                        if (!nric || !name) { skippedNoId++; return; }
-                        validRows++;
-                        people.set(nric, {
-                            membershipstatus: g('MembershipStatus'), nric, fullnamenative: name, dateofbirth: parseDobToISO(g('DOB')),
-                            gender: g('Gender'), homephone: g('HomePhone'), mobilephone: g('MobilePhone'),
-                            postalcode: g('PersonAddressPostalCode'), blockno: g('PersonAddressBlockNo'),
-                            storeyunit: g('PersonAddressStoreyUnit'), streetname: g('PersonAddressStreetName'),
-                            resideswithinserviceboundary: g('ResidesWithinServiceBoundary')      // Yes / No / blank
-                        });
-                    });
-                    const rows = [...people.values()];
-                    const st = r => r.membershipstatus.toLowerCase();
-                    const kept = rows.filter(r => ['pending', 'withdrawn', 'terminated'].includes(st(r)));
-                    const joined = rows.filter(r => st(r) === 'joined').length;
-                    resolve({
-                        rows, totalRows: results.data.length, merged: validRows - rows.length, skippedNoId,
-                        kept: kept.length, joined, other: rows.length - kept.length - joined,
-                        noDob: kept.filter(r => !r.dateofbirth).length,
-                        outside: kept.filter(r => /^(no|n|false)$/i.test(r.resideswithinserviceboundary)).length
-                    });
-                },
-                error: reject
-            });
-        });
-    }
-
-    function showImportResult(text, type) {
-        const el = document.getElementById('residents-import-result');
-        el.textContent = text;
-        el.className = `message ${type}`;
-        el.style.whiteSpace = 'pre-line';
-        el.style.textAlign = 'left';
-    }
-
-    async function runResidentsImport() {
-        const file = document.getElementById('csvResidents').files[0];
-        if (!file) return showMsg('Please select the residents CSV first.', 'error');
-        const btn = document.getElementById('residentsImportBtn');
-        btn.disabled = true;
-        try {
-            const p = await parseResidentsCSV(file);
-            if (p.rows.length === 0) throw new Error('No usable rows found (each row needs an NRIC and a name). Nothing was changed.');
-            let current = null;
-            try {
-                const { count } = await supabaseClient.from('residents').select('*', { count: 'exact', head: true });
-                if (typeof count === 'number') current = count;
-            } catch (e) { /* the count is only for the confirmation text */ }
-            const msg = '⚠️ Importing the Residents CSV will wipe the existing residents table and replace it with the contents of the new file. ' +
-                        'Registration records for past events are unaffected. Continue?' +
-                        `\n\nCurrent residents: ${current === null ? 'unknown' : current}` +
-                        `\nRows in file: ${p.totalRows}` +
-                        (p.merged ? `\nRepeated rows merged (same NRIC): ${p.merged}` : '') +
-                        (p.skippedNoId ? `\nSkipped (missing NRIC or name): ${p.skippedNoId}` : '') +
-                        `\n\nFrom the CSV: ${p.kept} people (Pending / Withdrawn / Terminated)` +
-                        (p.outside ? `\n   of whom marked outside the service boundary: ${p.outside}` : '') +
-                        (p.noDob ? `\n   without a date of birth: ${p.noDob}` : '') +
-                        `\nJoined people in the CSV: ${p.joined} - not used; Joined members come from the member records instead` +
-                        (p.other ? `\nOther status (skipped): ${p.other}` : '');
-            if (!window.confirm(msg)) { showMsg('Import cancelled. Nothing was changed.', 'success'); return; }
-            const { data, error } = await supabaseClient.rpc('import_residents', { import_data: p.rows });
-            if (error) throw error;
-            showMsg('Residents list replaced.', 'success');
-            showImportResult(typeof data === 'string' ? data : 'Residents list replaced.', 'success');
-            document.getElementById('csvResidents').value = '';
-            updateDropLabel('csvResidents', 'residentsFileDisplay');
-        } catch (err) {
-            console.error('Residents import failed:', err);
-            showMsg(err.message || 'Import failed. Nothing was changed.', 'error');
-            showImportResult(err.message || 'Import failed. Nothing was changed.', 'error');
-        } finally { btn.disabled = false; }
-    }
-</script>
 <script src="js/auth.js?v=2026-12-19"></script>
 <script src="js/core.js?v=2026-12-19"></script>
-<script src="js/events-registration.js?v=2026-12-19"></script>
+<script src="js/residents-import.js?v=2026-12-19"></script>
+<script src="js/events-registration.js?v=2026-12-24-4d"></script>
 <script src="js/reports.js?v=2026-12-19"></script>
 <script src="js/members-sync.js?v=2026-12-19"></script>
 <script src="js/activities-etl.js?v=2026-12-19"></script>

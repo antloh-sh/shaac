@@ -1,0 +1,84 @@
+name: SHAAC 4F UI regression
+
+on:
+  push:
+    branches:
+      - feat/waitlist-promotion-reliability
+    paths:
+      - 'index.html'
+      - 'js/**'
+      - 'tests/ui_test.js'
+      - '.github/workflows/4f-ui-regression.yml'
+  pull_request:
+    branches:
+      - antloh-sh-patch-1
+      - main
+    paths:
+      - 'index.html'
+      - 'js/**'
+      - 'tests/ui_test.js'
+      - '.github/workflows/4f-ui-regression.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ui-regression:
+    name: Full simulated-browser UI suite (4C–4F)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out pull request
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install isolated test dependencies
+        run: |
+          npm install --no-save --no-package-lock jsdom papaparse singapore-nric
+          mkdir -p /tmp/t
+          ln -s "$GITHUB_WORKSPACE/node_modules" /tmp/t/node_modules
+
+      - name: Prepare synthetic residents CSV fixture
+        run: |
+          sudo install -d -o "$USER" -g "$USER" /mnt/user-data/uploads
+          cat > /mnt/user-data/uploads/DataListing-AACMembership.csv <<'CSV'
+          MembershipStatus,NRIC,FullName,NativeName,DOB,Gender,HomePhone,MobilePhone,PersonAddressPostalCode,PersonAddressBlockNo,PersonAddressStoreyUnit,PersonAddressStreetName,ResidesWithinServiceBoundary
+          Pending,S1111111A,ALPHA,,01-Jan-1950,Male,61234567,91234567,123456,1,01-01,TEST ROAD,Yes
+          Pending,S2222222B,BETA,,01-May-1952,Female,61234568,91234568,123456,1,01-02,TEST ROAD,Yes
+          Withdrawn,S3333333C,GAMMA,,03-Mar-1945,Female,,,,,,,,No
+          Pending,S1111111A,ALPHA UPDATED,,01-Jan-1950,Male,,,,,,,,Yes
+          Joined,S4444444D,DELTA,,01-Jan-1950,Male,,,,,,,,Yes
+          Terminated,S5555555E,EPSILON,,01-Jan-1950,Female,,,,,,,,No
+          Pending,,MISSING NRIC,,01-Jan-1950,Male,,,,,,,,
+          Pending,S6666666F,,,01-Jan-1950,Male,,,,,,,,
+          ,S7777777G,NO STATUS,,01-Jan-1950,Male,,,,,,,,
+          CSV
+          test -s /mnt/user-data/uploads/DataListing-AACMembership.csv
+
+      - name: Check JavaScript syntax
+        run: |
+          node --check js/events-registration.js
+          node --check tests/ui_test.js
+
+      - name: Run complete UI regression harness
+        shell: bash
+        run: |
+          set -o pipefail
+          PAGE="$GITHUB_WORKSPACE/index.html" node tests/ui_test.js | tee ui-test.log
+
+      - name: Verify the harness reached its final summary
+        run: grep -Eq "^[0-9]+/[0-9]+ UI checks passed$" ui-test.log
+
+      - name: Upload UI test log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: shaac-4f-ui-regression-log
+          path: ui-test.log
+          if-no-files-found: warn
+          retention-days: 14
