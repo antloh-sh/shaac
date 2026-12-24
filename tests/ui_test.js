@@ -462,6 +462,7 @@ async function makePage(role) {
     cancelButtons().length > 0 && cancelButtons().every(b => b.disabled));
   finishRefreshList({ data: [R1, R2, R3], error: null });
   await successfulCancelWithPendingRefresh;
+  // Restore the shared mock before subsequent cancellation and promotion scenarios.
   p.handlers.get_event_registrations = async () => ({ data: [R1, R2, R3], error: null });
   chk('successful cancellation followed by successful refresh reports success', messageSince(msgStart, 'success', 'Registration cancelled.'));
   chk('successful refresh restores guard and original button states', guardClear() && buttonsRestored(snapshot) && cancelButtons().every(b => !b.disabled));
