@@ -426,10 +426,27 @@
     </div>
 </div>
 
+<!-- Event removal confirmation (Stage 1 Sub-task 4B) -->
+<div id="ev-remove-modal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="ev-remove-modal-title" aria-describedby="ev-remove-modal-warning" tabindex="-1" onclick="if (event.target === this) closeEventRemovalModal()">
+    <div class="modal-body" onclick="event.stopPropagation()">
+        <h3 id="ev-remove-modal-title" style="margin:0 0 10px;">Remove this event?</h3>
+        <div id="ev-remove-details" class="panel" style="margin-bottom:12px;"></div>
+        <div id="ev-remove-modal-warning" class="message warn" style="text-align:left;margin-top:0;font-weight:400;">
+            <div style="font-weight:700;">This event will no longer appear in the active event listings.</div>
+            <div style="margin-top:6px;">Existing registrations are retained and their individual statuses will not be changed.</div>
+        </div>
+        <div id="ev-remove-error" class="message error hidden" role="alert" style="text-align:left;"></div>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:14px;">
+            <button type="button" id="ev-remove-cancel-btn" class="secondary-btn" style="width:auto;flex:1 1 140px;margin-top:0;" onclick="closeEventRemovalModal()">Cancel</button>
+            <button type="button" id="ev-remove-confirm-btn" style="width:auto;flex:1 1 140px;margin-top:0;background:#dc2626;" onclick="confirmEventRemoval()">Confirm removal</button>
+        </div>
+    </div>
+</div>
+
 <script src="js/auth.js?v=2026-12-19"></script>
 <script src="js/core.js?v=2026-12-19"></script>
 <script src="js/residents-import.js?v=2026-12-19"></script>
-<script src="js/events-registration.js?v=2026-12-24"></script>
+<script src="js/events-registration.js?v=2026-12-24-4b"></script>
 <script src="js/reports.js?v=2026-12-19"></script>
 <script src="js/members-sync.js?v=2026-12-19"></script>
 <script src="js/activities-etl.js?v=2026-12-19"></script>
