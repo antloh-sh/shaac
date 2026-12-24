@@ -270,6 +270,10 @@
     }
 
     function onRegEventChange() {
+        if (newRegistrationInProgress) {
+            document.getElementById('reg-event-select').value = regSelectedEventId || '';
+            return;
+        }
         const id = document.getElementById('reg-event-select').value || null;
         if (id !== regSelectedEventId) {
             regSelectedEventId = id;
@@ -517,7 +521,21 @@
         if (p.scrollIntoView) p.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
     }
 
+    let newRegistrationInProgress = false;
+    // Snapshot each control's original disabled state; never enable a control that was disabled before submission.
+    function lockNewRegistrationControls() {
+        const controls = [...document.querySelectorAll('#reg-entry-box input, #reg-entry-box select, #reg-entry-box textarea, #reg-entry-box button'),
+            ...document.querySelectorAll('#reg-event-select, #reg-include-past, #reg-sub-new-btn, #reg-sub-list-btn, #resident-search-modal input, #resident-search-modal button')];
+        const original = new Map();
+        controls.forEach(control => {
+            if (original.has(control)) return;
+            original.set(control, control.disabled);
+            control.disabled = true;
+        });
+        return () => original.forEach((wasDisabled, control) => { control.disabled = wasDisabled; });
+    }
     async function submitRegistration() {
+        if (newRegistrationInProgress) return;
         const ev = regEventsCache.find(e => e.id === regSelectedEventId);
         if (!ev) return regNotify('Please choose an event first.', 'error');
         if (isPastEvent(ev)) return regNotify('This event has already taken place.', 'error');
@@ -580,60 +598,99 @@
             if (!window.confirm(`Adding ${members.length} more registration(s) will exceed the event capacity (${ev.registered_count}/${ev.max_capacity}). Some will be added to the waitlist. Continue?`)) return;
         }
 
-        btn.disabled = true; btn.textContent = 'Saving...';
-        try {
-            const callFor = m => supabaseClient.rpc('register_for_event', {
-                p_event_id: ev.id, p_nric: m.nric, p_fullname: m.fullname, p_dateofbirth: m.dob, p_gender: m.gender,
-                p_contactnumber: m.contact, p_postalcode: m.postal, p_dietaryrequirement: dietary, p_comments: comments });
-
-            if (!many) {
-                // exactly the single-person flow
-                const { data, error } = await callFor(members[0]);
-                if (error) {
-                    if (error.message === 'DUPLICATE_REGISTRATION') { showDuplicatePanel(error.details, error.hint, fullname); return; }
-                    if (error.message === 'REGISTRATION_CLOSED') throw new Error('Registration for this event has closed.');
-                    if (error.message === 'EVENT_ENDED')         throw new Error('This event has already taken place.');
-                    if (error.message === 'EVENT_NOT_FOUND')     throw new Error('This event is no longer available. Please refresh the list.');
-                    throw error;
-                }
-                resetRegistrationForm();
-                document.getElementById('reg-search-results').innerHTML = '';
-                switchRegSubTab('reg-sub-list');
-                regNotify(data && data.status === 'Waitlisted' ? `${fullname} added to the waitlist.` : `${fullname} registered.`, 'success');
-                await loadRegistrationEvents();
-                return;
+        newRegistrationInProgress = true;
+        const restoreControls = lockNewRegistrationControls();
+        btn.textContent = 'Saving...';
+        // The database decides capacity, waitlist order and whether registration is still open.
+        const callFor = m => supabaseClient.rpc('register_for_event', {
+            p_event_id: ev.id, p_nric: m.nric, p_fullname: m.fullname, p_dateofbirth: m.dob, p_gender: m.gender,
+            p_contactnumber: m.contact, p_postalcode: m.postal, p_dietaryrequirement: dietary, p_comments: comments });
+        const errorText = error => {
+            const code = error && error.message;
+            if (code === 'REGISTRATION_CLOSED') return 'Registration for this event has closed.';
+            if (code === 'EVENT_ENDED') return 'This event has already taken place.';
+            if (code === 'EVENT_NOT_FOUND') return 'This event is no longer available. Please refresh the list.';
+            return friendlyError(code || 'Unexpected registration error. Please check the registration list before trying again.');
+        };
+        const outcome = async m => {
+            try {
+                const response = await callFor(m);
+                if (!response || typeof response !== 'object') throw new Error('Unexpected registration response. Please check the registration list before trying again.');
+                if (response.error) return { kind: response.error.message === 'DUPLICATE_REGISTRATION' ? 'duplicate' : 'failed',
+                    message: errorText(response.error), error: response.error };
+                const status = response.data && response.data.status;
+                if (status !== 'Registered' && status !== 'Waitlisted') return { kind: 'failed', message: 'Unexpected registration response. Please check the registration list before trying again.' };
+                return { kind: status };
+            } catch (err) {
+                return { kind: 'failed', message: (err && err.message) || 'Unexpected registration error. Please check the registration list before trying again.' };
             }
-
-            // several people: one at a time (the primary first) so waitlist order is predictable; every outcome is collected
+        };
+        // Fetch both datasets before updating the UI. A refresh failure is not a registration failure.
+        const refresh = async () => {
+            const eventResult = await supabaseClient.rpc('get_active_events', {
+                include_past: document.getElementById('reg-include-past').checked });
+            if (!eventResult || eventResult.error || !Array.isArray(eventResult.data)) throw new Error('Could not refresh events.');
+            const listResult = await supabaseClient.rpc('get_event_registrations', { p_event_id: ev.id });
+            if (!listResult || listResult.error || !Array.isArray(listResult.data)) throw new Error('Could not refresh registrations.');
+            if (regSelectedEventId !== ev.id) throw new Error('The selected event changed during refresh.');
+            regEventsCache = eventResult.data;
+            regListCache = listResult.data;
+            const select = document.getElementById('reg-event-select');
+            const previous = ev.id;
+            select.innerHTML = '<option value="" disabled>-- Choose an event --</option>' +
+                regEventsCache.map(e => `<option value="${sanitise(e.id)}">${sanitise(eventLabel(e))}</option>`).join('');
+            if (regEventsCache.some(e => e.id === previous)) select.value = previous;
+            else { regSelectedEventId = null; select.selectedIndex = 0; }
+            renderRegEventPanel();
+            if (regSelectedEventId) renderRegistrations();
+        };
+        try {
+            hideDuplicatePanel();
+            document.getElementById('reg-feedback').classList.add('hidden');
+            document.getElementById('reg-list-feedback').classList.add('hidden');
             const registered = [], waitlisted = [], skipped = [], failed = [];
+            let duplicate = null;
             for (const m of members) {
                 if (!m.dob) { failed.push(`${m.fullname} (no date of birth)`); continue; }
-                try {
-                    const { data, error } = await callFor(m);
-                    if (error) {
-                        if (error.message === 'DUPLICATE_REGISTRATION') skipped.push(m.fullname);
-                        else failed.push(`${m.fullname} (${friendlyError(error.message)})`);
-                    } else (data && data.status === 'Waitlisted' ? waitlisted : registered).push(m.fullname);
-                } catch (e) { failed.push(`${m.fullname} (${(e && e.message) || 'error'})`); }
+                const result = await outcome(m); // deliberately sequential; never retry
+                if (result.kind === 'Registered') registered.push(m.fullname);
+                else if (result.kind === 'Waitlisted') waitlisted.push(m.fullname);
+                else if (result.kind === 'duplicate') {
+                    skipped.push(m.fullname);
+                    if (!many) duplicate = result.error;
+                } else failed.push(`${m.fullname} (${result.message})`);
             }
+            const successCount = registered.length + waitlisted.length;
             const parts = [];
             if (registered.length) parts.push(`Registered: ${registered.join(', ')}.`);
             if (waitlisted.length) parts.push(`Added to the waitlist: ${waitlisted.join(', ')}.`);
-            if (skipped.length)    parts.push(`Skipped (already registered): ${skipped.join(', ')}.`);
-            if (failed.length)     parts.push(`Could not register: ${failed.join('; ')}.`);
-            const anyDone = registered.length + waitlisted.length > 0;
-            if (anyDone) {
+            if (skipped.length) parts.push(`Skipped (already registered): ${skipped.join(', ')}.`);
+            if (failed.length) parts.push(`Could not register: ${failed.join('; ')}.`);
+            if (!many && duplicate) showDuplicatePanel(duplicate.details, duplicate.hint, fullname);
+            if (successCount) {
+                const partial = skipped.length > 0 || failed.length > 0;
+                const message = many ? `${partial ? 'Partial success. ' : ''}${parts.join(' ')}` :
+                    (registered.length ? `${fullname} registered.` : `${fullname} added to the waitlist.`);
                 resetRegistrationForm();
                 document.getElementById('reg-search-results').innerHTML = '';
                 switchRegSubTab('reg-sub-list');
+                try {
+                    await refresh();
+                    regNotify(message, partial ? 'warn' : 'success');
+                } catch (refreshError) {
+                    console.error('Registration display refresh failed:', refreshError);
+                    regNotify(`${message} Registration was saved, but the displayed event counts and registration list could not be refreshed. Refresh the list manually.`, 'warn');
+                }
+            } else {
+                // All failed or were skipped: keep every form field and household selection.
+                regNotify(parts.join(' ') || 'No registrations were completed.', 'error');
             }
-            regNotify(parts.join(' '), anyDone ? 'success' : 'error');
-            await loadRegistrationEvents();
         } catch (err) {
-            console.error('Registration failed:', err);
-            regNotify(err.message || 'Something went wrong. Please try again.', 'error');
+            console.error('Registration submission failed:', err);
+            regNotify(`Submission interrupted: ${(err && err.message) || 'unexpected error'}. Check the registration list before trying again.`, 'error');
         } finally {
-            btn.disabled = false;
+            restoreControls();
+            newRegistrationInProgress = false;
             btn.textContent = editingRegId ? 'Save changes' : 'Register';
         }
     }
