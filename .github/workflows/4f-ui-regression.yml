@@ -36,8 +36,7 @@ jobs:
 
       - name: Prepare synthetic residents CSV fixture
         run: |
-          sudo mkdir -p /mnt/user-data/uploads
-          sudo chown "$USER":"$USER" /mnt/user-data/uploads
+          sudo install -d -o "$USER" -g "$USER" /mnt/user-data/uploads
           cat > /mnt/user-data/uploads/DataListing-AACMembership.csv <<'CSV'
           MembershipStatus,NRIC,FullName,NativeName,DOB,Gender,HomePhone,MobilePhone,PersonAddressPostalCode,PersonAddressBlockNo,PersonAddressStoreyUnit,PersonAddressStreetName,ResidesWithinServiceBoundary
           Pending,S1111111A,ALPHA,,01-Jan-1950,Male,61234567,91234567,123456,1,01-01,TEST ROAD,Yes
@@ -50,8 +49,6 @@ jobs:
           Pending,S6666666F,,,01-Jan-1950,Male,,,,,,,,
           ,S7777777G,NO STATUS,,01-Jan-1950,Male,,,,,,,,
           CSV
-          # Remove indentation introduced by YAML block formatting.
-          sed -i 's/^          //' /mnt/user-data/uploads/DataListing-AACMembership.csv
           test -s /mnt/user-data/uploads/DataListing-AACMembership.csv
 
       - name: Check JavaScript syntax
