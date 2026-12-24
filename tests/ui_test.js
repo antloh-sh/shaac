@@ -539,9 +539,126 @@ async function makePage(role) {
 
   p.handlers.get_active_events = async params => ({ data: params.include_past ? [EV1, EV_BND, EV_CLOSED, EV_UNL, EV_XSS, EV_PAST] : [EV1, EV_BND, EV_CLOSED, EV_UNL, EV_XSS], error: null });
   p.handlers.get_event_registrations = async () => ({ data: [R1, R2, R3], error: null });
-  p.handlers.promote_waitlisted_member = async () => ({ data: { status: 'Registered', over_capacity: true }, error: null });
+  // ---- 4F waitlist promotion reliability ----
+  const promotionButtons = () => [...p.w.document.querySelectorAll('button[onclick]')]
+    .filter(b => (b.getAttribute('onclick') || '').includes('promoteRegistration('));
+  const promotionSnapshot = () => promotionButtons().map(b => ({ button: b, disabled: b.disabled }));
+  const promotionButtonsRestored = snapshot => snapshot.every(x => x.button.disabled === x.disabled);
+  const promotionGuardClear = () => p.w.eval('promotionInProgress') === false;
+  const promotionMessageSince = (start, type, phrase) => p.msgs.slice(start).some(m =>
+    (!type || m.type === type) && m.text.includes(phrase)
+  );
+  const promotionCallCount = () => p.callsOf('promote_waitlisted_member').length;
+  const validPromotion = { data: { status: 'Registered', over_capacity: false }, error: null };
+
+  let promotionBefore = promotionCallCount();
+  let promotionMsgStart = p.msgs.length;
+  let promotionSnapshotBefore = promotionSnapshot();
+  if (promotionSnapshotBefore.length) promotionSnapshotBefore[0].button.disabled = true;
+  promotionSnapshotBefore = promotionSnapshot();
+  p.w.__confirmAnswer = false;
   await p.w.promoteRegistration(R2.id);
-  chk('promote warns when the event is over capacity', /over its capacity/.test(p.$('reg-list-feedback').textContent));
+  chk('promotion confirmation cancelled sends no RPC', promotionCallCount() === promotionBefore);
+  chk('promotion confirmation cancelled restores original button states and guard',
+    promotionButtonsRestored(promotionSnapshotBefore) && promotionGuardClear());
+  chk('promotion confirmation cancelled reports no success',
+    !promotionMessageSince(promotionMsgStart, 'success', 'Promoted to Registered'));
+
+  p.w.__confirmAnswer = true;
+  p.handlers.promote_waitlisted_member = () => new Promise(resolve => { finishPromotion = resolve; });
+  promotionBefore = promotionCallCount();
+  promotionSnapshotBefore = promotionSnapshot();
+  let finishPromotion;
+  const pendingPromotion = p.w.promoteRegistration(R2.id);
+  await Promise.resolve();
+  await p.w.promoteRegistration(R2.id);
+  chk('duplicate promotion invocation while pending sends exactly one RPC',
+    promotionCallCount() === promotionBefore + 1);
+  chk('promotion buttons are disabled while RPC is pending',
+    promotionButtons().length > 0 && promotionButtons().every(b => b.disabled));
+  finishPromotion(validPromotion);
+  await pendingPromotion;
+  chk('valid promotion response reports confirmed success',
+    promotionMessageSince(promotionMsgStart, 'success', 'Promoted to Registered'));
+  chk('valid promotion restores guard and exact original button states',
+    promotionGuardClear() && promotionButtonsRestored(promotionSnapshotBefore));
+
+  const invalidPromotionResponses = [
+    ['missing response', undefined],
+    ['malformed response', { data: { status: 'Registered' }, error: null }],
+    ['unexpected status', { data: { status: 'Waitlisted', over_capacity: false }, error: null }],
+    ['unexpected over_capacity true', { data: { status: 'Registered', over_capacity: true }, error: null }],
+    ['unexpected over_capacity type', { data: { status: 'Registered', over_capacity: 'false' }, error: null }]
+  ];
+  for (const [label, response] of invalidPromotionResponses) {
+    promotionMsgStart = p.msgs.length;
+    promotionSnapshotBefore = promotionSnapshot();
+    p.handlers.promote_waitlisted_member = async () => response;
+    await p.w.promoteRegistration(R2.id);
+    chk(label + ' is rejected without false success',
+      promotionMessageSince(promotionMsgStart, 'error', 'Unexpected') &&
+      !promotionMessageSince(promotionMsgStart, 'success', 'Promoted to Registered'));
+    chk(label + ' restores promotion guard and button states',
+      promotionGuardClear() && promotionButtonsRestored(promotionSnapshotBefore));
+  }
+
+  promotionMsgStart = p.msgs.length;
+  promotionSnapshotBefore = promotionSnapshot();
+  p.handlers.promote_waitlisted_member = async () => ({ data: null, error: { message: 'Promotion denied' } });
+  await p.w.promoteRegistration(R2.id);
+  chk('promotion RPC error is reported without success',
+    promotionMessageSince(promotionMsgStart, 'error', 'Promotion denied') &&
+    !promotionMessageSince(promotionMsgStart, 'success', 'Promoted to Registered'));
+  chk('promotion RPC error restores guard and buttons',
+    promotionGuardClear() && promotionButtonsRestored(promotionSnapshotBefore));
+
+  promotionMsgStart = p.msgs.length;
+  promotionSnapshotBefore = promotionSnapshot();
+  p.handlers.promote_waitlisted_member = async () => { throw new Error('Simulated promotion exception'); };
+  await p.w.promoteRegistration(R2.id);
+  chk('thrown promotion exception is reported without success',
+    promotionMessageSince(promotionMsgStart, 'error', 'Simulated promotion exception') &&
+    !promotionMessageSince(promotionMsgStart, 'success', 'Promoted to Registered'));
+  chk('thrown promotion exception restores guard and buttons',
+    promotionGuardClear() && promotionButtonsRestored(promotionSnapshotBefore));
+
+  p.handlers.promote_waitlisted_member = async () => validPromotion;
+  let finishPromotionRefresh;
+  p.handlers.get_active_events = () => new Promise(resolve => { finishPromotionRefresh = resolve; });
+  promotionMsgStart = p.msgs.length;
+  promotionSnapshotBefore = promotionSnapshot();
+  const confirmedPromotionWithPendingRefresh = p.w.promoteRegistration(R2.id);
+  await p.wait(20);
+  p.w.renderRegistrations();
+  chk('newly rendered promotion buttons remain disabled during pending refresh',
+    promotionButtons().length > 0 && promotionButtons().every(b => b.disabled));
+  finishPromotionRefresh({ data: null, error: { message: 'Simulated promotion refresh failure' } });
+  await confirmedPromotionWithPendingRefresh;
+  chk('confirmed promotion remains successful when event refresh fails',
+    promotionMessageSince(promotionMsgStart, 'success', 'Promoted to Registered') &&
+    promotionMessageSince(promotionMsgStart, 'warn', 'Promotion was successful'));
+  chk('promotion refresh failure restores guard and original buttons',
+    promotionGuardClear() && promotionButtonsRestored(promotionSnapshotBefore));
+
+  p.handlers.get_active_events = async params => ({ data: params.include_past ? [EV1, EV_BND, EV_CLOSED, EV_UNL, EV_XSS, EV_PAST] : [EV1, EV_BND, EV_CLOSED, EV_UNL, EV_XSS], error: null });
+  let finishSupersededPromotionRefresh;
+  p.handlers.get_active_events = () => new Promise(resolve => { finishSupersededPromotionRefresh = resolve; });
+  promotionMsgStart = p.msgs.length;
+  const supersededPromotion = p.w.promoteRegistration(R2.id);
+  await p.wait(20);
+  p.w.loadRegistrationEvents = async () => null;
+  finishSupersededPromotionRefresh({ data: [EV1, EV_BND, EV_CLOSED, EV_UNL, EV_XSS], error: null });
+  await supersededPromotion;
+  chk('confirmed promotion followed by superseded refresh is not reported as failed',
+    promotionMessageSince(promotionMsgStart, 'success', 'Promoted to Registered') &&
+    promotionMessageSince(promotionMsgStart, 'warn', 'superseded by another request') &&
+    !promotionMessageSince(promotionMsgStart, 'error', 'Promotion'));
+  chk('superseded promotion refresh restores guard and buttons', promotionGuardClear());
+  p.w.loadRegistrationEvents = realLoadRegistrationEvents;
+  p.handlers.get_active_events = async params => ({ data: params.include_past ? [EV1, EV_BND, EV_CLOSED, EV_UNL, EV_XSS, EV_PAST] : [EV1, EV_BND, EV_CLOSED, EV_UNL, EV_XSS], error: null });
+
+  // Restore a valid response for subsequent 4C/4D/4E regression checks.
+  p.handlers.promote_waitlisted_member = async () => validPromotion;
   p.handlers.export_event_registrations = async () => ({ data: [{ event_description: 'Tea Dance', event_date: TOM, registration_closes_sgt: '31 Dec 2026 10:30', nric: 'S1111111A', fullname: 'Reg One', age_on_event_date: 75, gender: 'Male', contactnumber: '+65 9123 4567', postalcode: '111111', dietaryrequirement: 'Regular', comments: '=HYPERLINK("http://evil")', status: 'Registered', cancellation_reason: null, outside_boundary: false, membership_status: 'Joined', household_id: HH1, registered_at: '2026-01-01' }], error: null });
   await p.w.exportEventRegistrationsCSV(); const csvOut = await p.readBlob();
   chk('export: file named after the event', p.downloads.length === 1 && /^Registrations_Tea_Dance_/.test(p.downloads[0].name));
