@@ -29,6 +29,8 @@
     let newRegistrationInProgress = false;
     let cancelRegistrationInProgress = false;
     let cancellationButtonStates = null;
+    let promotionInProgress = false;
+    let promotionButtonStates = null;
 
     // NRIC / FIN check: format + checksum only (does not prove the person exists).
     // Ported from samliew/singapore-nric. S/T/F/G read the check table from the start;
@@ -848,6 +850,7 @@
             </div>`;
         }).join('');
         applyCancellationButtonLock();
+        applyPromotionButtonLock();
     }
 
     async function startEditRegistration(id) {
@@ -993,12 +996,94 @@
         }
     }
 
+    function applyPromotionButtonLock() {
+        if (!promotionInProgress || !promotionButtonStates) return;
+        const buttons = [...document.querySelectorAll('button[onclick]')].filter(button =>
+            (button.getAttribute('onclick') || '').includes('promoteRegistration(')
+        );
+        buttons.forEach(button => {
+            if (!promotionButtonStates.has(button)) {
+                promotionButtonStates.set(button, button.disabled);
+            }
+            button.disabled = true;
+        });
+    }
+
+    function lockPromotionControls() {
+        promotionButtonStates = new Map();
+        applyPromotionButtonLock();
+        return () => {
+            const states = promotionButtonStates;
+            try {
+                if (states) states.forEach((wasDisabled, button) => {
+                    button.disabled = wasDisabled;
+                });
+            } finally {
+                promotionButtonStates = null;
+            }
+        };
+    }
+
     async function promoteRegistration(id) {
-        if (!window.confirm('Promote this person from the waitlist to Registered?')) return;
-        const { data, error } = await supabaseClient.rpc('promote_waitlisted_member', { p_reg_id: id });
-        if (error) return regNotify(error.message, 'error');
-        regNotify('Promoted to Registered.', 'success');
-        await loadRegistrationEvents();
+        if (promotionInProgress) return;
+
+        promotionInProgress = true;
+        let restoreButtons = () => {};
+        let promotionConfirmed = false;
+
+        try {
+            restoreButtons = lockPromotionControls();
+            if (!window.confirm('Promote this person from the waitlist to Registered?')) return;
+
+            const result = await supabaseClient.rpc('promote_waitlisted_member', { p_reg_id: id });
+            if (!result || typeof result !== 'object' ||
+                !Object.prototype.hasOwnProperty.call(result, 'data') ||
+                !Object.prototype.hasOwnProperty.call(result, 'error')) {
+                throw new Error('Unexpected response from the promotion service.');
+            }
+            if (result.error !== null) {
+                if (!result.error || typeof result.error !== 'object' ||
+                    typeof result.error.message !== 'string' || !result.error.message.trim()) {
+                    throw new Error('Unexpected response from the promotion service.');
+                }
+                regNotify(result.error.message, 'error');
+                return;
+            }
+            if (!result.data || typeof result.data !== 'object' || Array.isArray(result.data) ||
+                result.data.status !== 'Registered' || result.data.over_capacity !== false) {
+                throw new Error('Unexpected promotion response. The registration was not confirmed as Registered within capacity.');
+            }
+
+            promotionConfirmed = true;
+            regNotify('Promoted to Registered.', 'success');
+
+            let refreshResult;
+            try {
+                refreshResult = await loadRegistrationEvents();
+            } catch (refreshError) {
+                console.error('Promotion refresh failed:', refreshError);
+                refreshResult = false;
+            }
+
+            if (refreshResult === false) {
+                regNotify('Promotion was successful, but the displayed list may be outdated because the refresh failed.', 'warn');
+            } else if (refreshResult === null || refreshResult === undefined) {
+                regNotify('Promotion was successful. The list refresh was superseded by another request, so the displayed list may be outdated.', 'warn');
+            }
+        } catch (err) {
+            console.error('Promotion failed:', err);
+            if (promotionConfirmed) {
+                regNotify('Promotion was successful, but the displayed list may be outdated because the refresh could not be completed.', 'warn');
+            } else {
+                regNotify((err && err.message) || 'Could not complete the promotion. Please check the registration list.', 'error');
+            }
+        } finally {
+            try {
+                restoreButtons();
+            } finally {
+                promotionInProgress = false;
+            }
+        }
     }
 
     async function exportEventRegistrationsCSV() {
