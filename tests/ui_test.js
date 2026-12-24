@@ -633,11 +633,11 @@ async function makePage(role) {
   promotionSnapshotBefore = promotionSnapshot();
   p.handlers.promote_waitlisted_member = async () => ({
     data: null,
-    error: { message: 'Event is at full capacity; waitlist promotion is not possible.' }
+    error: { message: 'Cannot promote: event capacity 10 is full (10 Registered).' }
   });
   await p.w.promoteRegistration(R2.id);
-  chk('capacity-full RPC error displays the capacity explanation without false success',
-    promotionMessageSince(promotionMsgStart, 'error', 'full capacity') &&
+  chk('capacity-full RPC error displays the live database capacity explanation without false success',
+    promotionMessageSince(promotionMsgStart, 'error', 'event capacity 10 is full (10 Registered)') &&
     !promotionMessageSince(promotionMsgStart, 'success', 'Promoted to Registered'));
   chk('capacity-full RPC error restores promotion guard and button states',
     promotionGuardClear() && promotionButtonsRestored(promotionSnapshotBefore));
