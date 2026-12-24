@@ -103,10 +103,13 @@ async function makePage(role) {
   // =============== SUB-TABS ===============
   await p.pick(EV1);
   chk('Registration opens on "New Registration" by default', p.vis('reg-sub-new') && !p.vis('reg-sub-list') && p.sub() === 'reg-sub-new');
-  chk('New Registration holds: event picker, past-events box, event info, search, form', p.vis('reg-sub-new') && ['reg-event-select', 'reg-include-past', 'reg-event-info', 'reg-search-input', 'reg-form-box'].every(id => p.$('reg-sub-new').contains(p.$(id))));
+  const sharedRegControls = p.$('reg-event-selector-wrap');
+  chk('shared event selector, past-events box and event info stay above both sub-tabs', sharedRegControls.contains(p.$('reg-event-select')) && sharedRegControls.contains(p.$('reg-include-past')) && sharedRegControls.contains(p.$('reg-event-info')) && !p.$('reg-sub-new').contains(sharedRegControls) && !p.$('reg-sub-list').contains(sharedRegControls));
+  chk('New Registration contains resident search and registration form', p.vis('reg-sub-new') && ['reg-search-input', 'reg-form-box'].every(id => p.$('reg-sub-new').contains(p.$(id))));
   chk('Registrations tab holds: summary, export, list (not the form)', p.$('reg-sub-list').contains(p.$('reg-summary')) && p.$('reg-sub-list').contains(p.$('reg-export-btn')) && p.$('reg-sub-list').contains(p.$('reg-list')) && !p.$('reg-sub-list').contains(p.$('reg-form-box')));
   p.$('reg-sub-list-btn').click();
   chk('switching shows the list with the event name and the 3 registrations', p.vis('reg-sub-list') && !p.vis('reg-sub-new') && /Tea Dance/.test(p.$('reg-list-eventline').textContent) && p.$('reg-list').querySelectorAll('.reg-card').length === 3);
+  chk('shared event controls remain visible and enabled on the Registrations sub-tab', p.vis('reg-event-selector-wrap') && p.vis('reg-event-select') && p.vis('reg-include-past') && p.vis('reg-event-info') && !p.$('reg-event-select').disabled && !p.$('reg-include-past').disabled);
   chk('the active sub-tab button is highlighted', p.$('reg-sub-list-btn').style.background === 'rgb(139, 92, 246)' && p.$('reg-sub-new-btn').style.background !== 'rgb(139, 92, 246)');
   p.set('reg-event-select', EV_UNL.id); p.w.onRegEventChange(); await p.wait(80);
   chk('changing the event returns to "New Registration"', p.sub() === 'reg-sub-new' && p.vis('reg-sub-new'));
@@ -169,7 +172,7 @@ async function makePage(role) {
   chk('3 separate registrations, primary first, in order', rc.length === 3 && rc.map(c => c.params.p_nric).join() === 'S1234567A,S2222222B,S5555555E', rc.map(c => c.params.p_nric).join());
   chk('each member is registered with THEIR OWN details (name, DOB, gender, contact, postal)', rc[1].params.p_fullname === 'LIM MEI LING' && rc[1].params.p_dateofbirth === '1952-02-02' && rc[1].params.p_gender === 'Female' && rc[1].params.p_contactnumber === '92222222' && rc[2].params.p_contactnumber === '63333333', JSON.stringify(rc[1].params));
   chk('dietary + comments from the form are shared by everyone', rc.every(c => c.params.p_dietaryrequirement === 'Halal' && c.params.p_comments === 'sit together'));
-  chk('summary toast lists registered / waitlisted / skipped names; no membership status', p.last().text === 'Registered: TAN AH KOW. Added to the waitlist: LIM MEI LING. Skipped (already registered): TAN JUNIOR.' && p.last().type === 'success', p.last().text);
+  chk('partial-success summary identifies registered / waitlisted / skipped names and uses warning feedback', p.last().text === 'Partial success. Registered: TAN AH KOW. Added to the waitlist: LIM MEI LING. Skipped (already registered): TAN JUNIOR.' && p.last().type === 'warn', p.last().text + ' [' + p.last().type + ']');
   chk('afterwards: form reset, jumped to the Registrations tab, message shown there', p.sub() === 'reg-sub-list' && p.$('reg-nric').value === '' && p.pending() === 0 && /Registered: TAN AH KOW/.test(p.$('reg-list-feedback').textContent));
   chk('the list is refreshed after registering', p.callsOf('get_event_registrations').length >= 3);
   // all fail -> keep the form
@@ -203,7 +206,17 @@ async function makePage(role) {
   chk('"Update details" fills the form in edit mode on the New Registration tab', p.sub() === 'reg-sub-new' && p.$('reg-nric').readOnly && p.$('reg-submit-btn').textContent === 'Save changes' && p.$('reg-fullname').value === 'Reg 2');
   p.handlers.update_event_registration = async () => ({ data: null, error: null }); p.set('reg-contact', '98765432');
   await p.w.submitRegistration();
-  chk('saving an edit calls update_event_registration, then shows the Registrations tab', (p.callsOf('update_event_registration')[0] || { params: {} }).params.p_reg_id === R2.id && p.sub() === 'reg-sub-list' && /updated/.test(p.$('reg-list-feedback').textContent));
+  chk('saving an edit calls update_event_registration, refreshes, then shows persistent success feedback on Registrations', (p.callsOf('update_event_registration')[0] || { params: {} }).params.p_reg_id === R2.id && p.sub() === 'reg-sub-list' && p.$('reg-nric').value === '' && p.$('reg-list-feedback').textContent === 'Registration updated.' && p.last().text === 'Registration updated.' && p.last().type === 'success');
+  // A successful update followed by a null refresh result must show a stale-list warning.
+  p.$('reg-list').querySelector('button[onclick^="startEditRegistration"]').click(); await p.wait(60);
+  const updatesBeforeNullRefresh = p.callsOf('update_event_registration').length;
+  p.handlers.update_event_registration = async () => ({ data: null, error: null });
+  const originalLoadRegistrationEvents = p.w.loadRegistrationEvents;
+  p.w.loadRegistrationEvents = async () => null;
+  await p.w.submitRegistration();
+  chk('successful edit with null refresh result shows stale-list warning, not ordinary success or update failure', p.callsOf('update_event_registration').length === updatesBeforeNullRefresh + 1 && p.sub() === 'reg-sub-list' && p.$('reg-nric').value === '' && p.last().text === 'Registration updated, but the displayed list may be stale. Please refresh the registrations.' && p.last().type === 'warn' && !/Something went wrong|Update failed/i.test(p.last().text));
+  p.w.loadRegistrationEvents = originalLoadRegistrationEvents;
+  await p.w.loadRegistrationEvents();
   // edit straight from the list
   p.$('reg-list').querySelector('button[onclick^="startEditRegistration"]').click(); await p.wait(60);
   chk('Edit button in the list switches to New Registration and fills the form', p.sub() === 'reg-sub-new' && p.$('reg-nric').readOnly && p.$('reg-nric').value === R1.nric);
@@ -300,7 +313,9 @@ async function makePage(role) {
   p.w.eval('eventsAdminCache = ' + JSON.stringify([{ ...EV_BND, registration_closes_at: '2026-12-31T02:30:00Z' }])); p.w.editEvent(EV_BND.id);
   chk('edit: radio and closing time come back (UTC shown as SGT 10:30)', p.$('ev-boundary-in').checked && p.$('ev-closes').value === '2026-12-31T10:30', p.$('ev-closes').value);
   await p.w.saveEvent();
-  chk('edit: saving without touching them re-sends the same values', p.callsOf('upsert_event')[2].params.p_registration_closes_at === '2026-12-31T02:30:00Z' && p.callsOf('upsert_event')[2].params.p_in_boundary_only === true && p.callsOf('upsert_event')[2].params.p_id === EV_BND.id);
+  const unchangedEdit = p.callsOf('upsert_event')[2].params;
+  const expectedClosingTime = Date.parse('2026-12-31T02:30:00Z');
+  chk('edit: closing timestamp is semantically unchanged, boundary flag stays true and correct event ID is sent', Number.isFinite(Date.parse(unchangedEdit.p_registration_closes_at)) && Date.parse(unchangedEdit.p_registration_closes_at) === expectedClosingTime && unchangedEdit.p_in_boundary_only === true && unchangedEdit.p_id === EV_BND.id, JSON.stringify(unchangedEdit));
   p.w.eval('eventsAdminCache = ' + JSON.stringify([EV1])); p.w.editEvent(EV1.id);
   chk('edit an event with no closing date: field empty, radio "Open to all"', p.$('ev-closes').value === '' && p.$('ev-boundary-all').checked);
   p.w.resetEventForm();

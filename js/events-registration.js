@@ -630,8 +630,19 @@
                 if (error) throw error;
                 resetRegistrationForm();
                 switchRegSubTab('reg-sub-list');
-                regNotify('Registration updated.', 'success');
-                await loadRegistrationEvents();
+                let refreshResult = null;
+                try {
+                    refreshResult = await loadRegistrationEvents();
+                } catch (refreshError) {
+                    // The update is already committed; a refresh failure must not be reported as an update failure.
+                    console.error('Registration updated, but refresh failed:', refreshError);
+                    refreshResult = false;
+                }
+                if (refreshResult !== true) {
+                    regNotify('Registration updated, but the displayed list may be stale. Please refresh the registrations.', 'warn');
+                } else {
+                    regNotify('Registration updated.', 'success');
+                }
             } catch (err) {
                 console.error('Update failed:', err);
                 regNotify(err.message || 'Something went wrong. Please try again.', 'error');
