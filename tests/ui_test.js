@@ -628,6 +628,20 @@ async function makePage(role) {
   chk('thrown promotion exception restores guard and buttons',
     promotionGuardClear() && promotionButtonsRestored(promotionSnapshotBefore));
 
+  // The live RPC reports capacity exhaustion through its error message.
+  promotionMsgStart = p.msgs.length;
+  promotionSnapshotBefore = promotionSnapshot();
+  p.handlers.promote_waitlisted_member = async () => ({
+    data: null,
+    error: { message: 'Event is at full capacity; waitlist promotion is not possible.' }
+  });
+  await p.w.promoteRegistration(R2.id);
+  chk('capacity-full RPC error displays the capacity explanation without false success',
+    promotionMessageSince(promotionMsgStart, 'error', 'full capacity') &&
+    !promotionMessageSince(promotionMsgStart, 'success', 'Promoted to Registered'));
+  chk('capacity-full RPC error restores promotion guard and button states',
+    promotionGuardClear() && promotionButtonsRestored(promotionSnapshotBefore));
+
   p.handlers.promote_waitlisted_member = async () => validPromotion;
   let finishPromotionRefresh;
   p.handlers.get_active_events = () => new Promise(resolve => { finishPromotionRefresh = resolve; });
@@ -636,10 +650,13 @@ async function makePage(role) {
   const confirmedPromotionWithPendingRefresh = p.w.promoteRegistration(R2.id);
   await p.wait(20);
   p.w.renderRegistrations();
+  const newlyRenderedPromotionButtons = promotionButtons();
   chk('newly rendered promotion buttons remain disabled during pending refresh',
-    promotionButtons().length > 0 && promotionButtons().every(b => b.disabled));
+    newlyRenderedPromotionButtons.length > 0 && newlyRenderedPromotionButtons.every(b => b.disabled));
   finishPromotionRefresh({ data: null, error: { message: 'Simulated promotion refresh failure' } });
   await confirmedPromotionWithPendingRefresh;
+  chk('newly rendered promotion buttons restore their original enabled state after completion',
+    newlyRenderedPromotionButtons.length > 0 && newlyRenderedPromotionButtons.every(b => !b.disabled));
   chk('confirmed promotion remains successful when event refresh fails',
     promotionMessageSince(promotionMsgStart, 'success', 'Promoted to Registered') &&
     promotionMessageSince(promotionMsgStart, 'warn', 'Promotion was successful'));
