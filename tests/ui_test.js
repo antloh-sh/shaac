@@ -207,14 +207,15 @@ async function makePage(role) {
   p.handlers.update_event_registration = async () => ({ data: null, error: null }); p.set('reg-contact', '98765432');
   await p.w.submitRegistration();
   chk('saving an edit calls update_event_registration, refreshes, then shows persistent success feedback on Registrations', (p.callsOf('update_event_registration')[0] || { params: {} }).params.p_reg_id === R2.id && p.sub() === 'reg-sub-list' && p.$('reg-nric').value === '' && p.$('reg-list-feedback').textContent === 'Registration updated.' && p.last().text === 'Registration updated.' && p.last().type === 'success');
-  // A successful update remains successful even when the subsequent list refresh fails.
+  // A successful update followed by a null refresh result must show a stale-list warning.
   p.$('reg-list').querySelector('button[onclick^="startEditRegistration"]').click(); await p.wait(60);
-  const updatesBeforeRefreshFailure = p.callsOf('update_event_registration').length;
+  const updatesBeforeNullRefresh = p.callsOf('update_event_registration').length;
   p.handlers.update_event_registration = async () => ({ data: null, error: null });
-  p.handlers.get_active_events = async () => ({ data: null, error: { message: 'simulated refresh failure' } });
+  const originalLoadRegistrationEvents = p.w.loadRegistrationEvents;
+  p.w.loadRegistrationEvents = async () => null;
   await p.w.submitRegistration();
-  chk('successful edit with failed refresh is not reported as an update failure; stale-list warning persists', p.callsOf('update_event_registration').length === updatesBeforeRefreshFailure + 1 && p.sub() === 'reg-sub-list' && p.$('reg-nric').value === '' && /Registration updated/.test(p.$('reg-list-feedback').textContent) && /displayed list may be stale/.test(p.$('reg-list-feedback').textContent) && p.last().type === 'warn');
-  p.handlers.get_active_events = async q => ({ data: q.include_past ? [...[EV1, EV_BND, EV_CLOSED, EV_UNL, EV_XSS], EV_PAST] : [EV1, EV_BND, EV_CLOSED, EV_UNL, EV_XSS], error: null });
+  chk('successful edit with null refresh result shows stale-list warning, not ordinary success or update failure', p.callsOf('update_event_registration').length === updatesBeforeNullRefresh + 1 && p.sub() === 'reg-sub-list' && p.$('reg-nric').value === '' && p.last().text === 'Registration updated, but the displayed list may be stale. Please refresh the registrations.' && p.last().type === 'warn' && !/Something went wrong|Update failed/i.test(p.last().text));
+  p.w.loadRegistrationEvents = originalLoadRegistrationEvents;
   await p.w.loadRegistrationEvents();
   // edit straight from the list
   p.$('reg-list').querySelector('button[onclick^="startEditRegistration"]').click(); await p.wait(60);
