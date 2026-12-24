@@ -1083,6 +1083,11 @@
         errEl.classList.toggle('hidden', !message);
     }
 
+    function focusEventsList() {
+        const listEl = document.getElementById('events-list');
+        if (listEl && typeof listEl.focus === 'function') listEl.focus();
+    }
+
     function hideEventRemovalModal(restoreFocus = true) {
         const modal = document.getElementById('ev-remove-modal');
         if (modal) {
@@ -1098,8 +1103,13 @@
         if (cancelBtn) cancelBtn.disabled = false;
         const lastFocus = evRemoveLastFocus;
         evRemoveLastFocus = null;
-        if (restoreFocus && lastFocus && document.contains(lastFocus) && lastFocus.focus) {
-            try { lastFocus.focus(); } catch (_) { /* element may have been re-rendered */ }
+        if (restoreFocus) {
+            if (lastFocus && document.contains(lastFocus) && lastFocus.focus) {
+                try { lastFocus.focus(); }
+                catch (_) { focusEventsList(); } // triggering control may have been re-rendered
+            } else {
+                focusEventsList();
+            }
         }
     }
 
@@ -1144,7 +1154,7 @@
         const id = pendingRemoveEventId;
         const ev = id ? eventsAdminCache.find(e => e.id === id) : null;
         if (!id || !ev || !UUID_RE.test(id)) {
-            hideEventRemovalModal(false);
+            hideEventRemovalModal(true);
             evNotify('This event is no longer in the current event list. No removal request was sent.', 'error');
             return;
         }
@@ -1165,6 +1175,7 @@
             if (editingEventId === id) resetEventForm();
             evNotify('Event removed.', 'success');
             await loadEventsAdmin();
+            focusEventsList(); // return keyboard focus to the refreshed event list
         } catch (err) {
             console.error('Remove event failed:', err);
             const msg = friendlyError(err && err.message) || 'Could not remove the event.';
