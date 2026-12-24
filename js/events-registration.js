@@ -11,6 +11,7 @@
     let editingRegId       = null;
     let editingEventId     = null;
     let editingEventOrig   = null;    // Stage 1: snapshot of event when opened for editing
+    let impactReviewSignatures = { review: null, confirm: null };  // protected values acknowledged by each checkbox
     let regSelectedEventId = null;
     let regEventsCache     = [];
     let regListCache       = [];
@@ -178,6 +179,14 @@
         });
         const evUnlim = document.getElementById('ev-unlimited');
         if (evUnlim) evUnlim.addEventListener('change', refreshEventImpactReview);
+        const impactReviewedCb = document.getElementById('ev-impact-reviewed');
+        if (impactReviewedCb) impactReviewedCb.addEventListener('change', () => {
+            impactReviewSignatures.review = impactReviewedCb.checked ? impactReviewKeys(getProposedEventValues()).reviewKey : null;
+        });
+        const impactConfirmCb = document.getElementById('ev-impact-confirm');
+        if (impactConfirmCb) impactConfirmCb.addEventListener('change', () => {
+            impactReviewSignatures.confirm = impactConfirmCb.checked ? impactReviewKeys(getProposedEventValues()).confirmKey : null;
+        });
     }
 
     // ───────── Registration tab: sub-tabs ─────────
@@ -637,7 +646,7 @@
             const strictOutside = ev && ev.in_boundary_only && r.outside_boundary;
             return `<div class="reg-card" id="reg-row-${sanitise(r.id)}">
                 <div style="display:flex;justify-content:space-between;gap:8px;">
-                    <div><strong>${r.householdid ? `<span title="Household ${sanitise(r.householdid)}">🏠 </span>` : ''}${sanitise(r.fullname)}</strong>
+                    <div>${r.householdid ? `<span title="Household ${sanitise(r.householdid)}">🏠 </span>` : ''}<strong>${sanitise(r.fullname)}</strong>
                         <div class="sub">${sanitise(r.nric)} · ${sanitise(String(calcAge(r.dateofbirth)))} yrs${r.gender ? ' · ' + sanitise(r.gender) : ''}</div></div>
                     <div style="text-align:right;">${statusChip(r.status)}${r.waitlist_position ? `<div class="sub">#${sanitise(String(r.waitlist_position))} in queue</div>` : ''}</div>
                 </div>
@@ -737,15 +746,24 @@
     function toggleCapacityInput() {
         document.getElementById('ev-capacity').classList.toggle('hidden', document.getElementById('ev-unlimited').checked);
     }
+    function resetImpactReviewState() {
+        impactReviewSignatures = { review: null, confirm: null };
+        const reviewCb = document.getElementById('ev-impact-reviewed');
+        if (reviewCb) reviewCb.checked = false;
+        const confirmCb = document.getElementById('ev-impact-confirm');
+        if (confirmCb) confirmCb.checked = false;
+        const reasonEl = document.getElementById('ev-change-reason');
+        if (reasonEl) reasonEl.value = '';
+        const panel = document.getElementById('ev-impact-panel');
+        if (panel) panel.classList.add('hidden');
+    }
+
     function resetEventForm() {
-        ['ev-description', 'ev-date', 'ev-start', 'ev-end', 'ev-venue', 'ev-note', 'ev-capacity', 'ev-closes', 'ev-change-reason']
+        ['ev-description', 'ev-date', 'ev-start', 'ev-end', 'ev-venue', 'ev-note', 'ev-capacity', 'ev-closes']
             .forEach(id => { const el = document.getElementById(id); if (el) el.value = ''; });
         document.getElementById('ev-unlimited').checked = true;
         document.getElementById('ev-boundary-all').checked = true;
-        const confirmCb = document.getElementById('ev-impact-confirm');
-        if (confirmCb) confirmCb.checked = false;
-        const panel = document.getElementById('ev-impact-panel');
-        if (panel) panel.classList.add('hidden');
+        resetImpactReviewState();
         toggleCapacityInput();
         renderSuitableCheckboxes([]);
         editingEventId = null;
@@ -772,66 +790,137 @@
         return { description, date, start, end, venue, capacity, closesIso, note, inBoundaryOnly };
     }
 
+    // datetime-local inputs carry minute precision; ignore sub-minute differences from the stored timestamp
+    function closesMinuteKey(iso) { return iso ? new Date(iso).toISOString().slice(0, 16) : null; }
+
+    function impactReviewApplies() {
+        return !!(editingEventId && editingEventOrig && editingEventOrig.registration_started_at != null);
+    }
+
+    function impactReviewKeys(prop) {
+        const start = fmtTime(prop.start), end = fmtTime(prop.end);
+        const closesKey = prop.closesIso === undefined
+            ? 'invalid:' + document.getElementById('ev-closes').value
+            : closesMinuteKey(prop.closesIso);
+        return {
+            reviewKey: JSON.stringify([prop.date, start, end, closesKey]),
+            confirmKey: JSON.stringify([prop.date, start, end, prop.venue])
+        };
+    }
+
     function computeProtectedChanges(orig, prop) {
         if (!orig) return { hasProtected: false, changes: [] };
         const origStart = fmtTime(orig.start_time);
         const origEnd   = fmtTime(orig.end_time);
+        const dateTimeChanged = orig.event_date !== prop.date || origStart !== fmtTime(prop.start) || origEnd !== fmtTime(prop.end);
+        const venueChanged = (orig.venue || '') !== (prop.venue || '');
         const origCloses = orig.registration_closes_at ? new Date(orig.registration_closes_at).toISOString() : null;
-        const propCloses = (prop.closesIso && prop.closesIso !== undefined) ? new Date(prop.closesIso).toISOString() : null;
+        const propCloses = prop.closesIso === undefined ? undefined : (prop.closesIso ? new Date(prop.closesIso).toISOString() : null);
+        const closesChanged = propCloses !== undefined && closesMinuteKey(origCloses) !== closesMinuteKey(propCloses);
         const changes = [];
-        if (orig.event_date !== prop.date || origStart !== prop.start || origEnd !== prop.end) {
+        if (dateTimeChanged) {
             changes.push({
                 field: 'Date / Time',
                 oldText: `${fmtEventDate(orig.event_date)} ${origStart}-${origEnd}`,
-                newText: `${fmtEventDate(prop.date)} ${prop.start}-${prop.end}`
+                newText: `${fmtEventDate(prop.date)} ${fmtTime(prop.start)}-${fmtTime(prop.end)}`
             });
         }
-        if ((orig.venue || '') !== (prop.venue || '')) {
+        if (venueChanged) {
             changes.push({
                 field: 'Venue',
                 oldText: orig.venue || '(none)',
                 newText: prop.venue || '(none)'
             });
         }
-        if (origCloses !== propCloses) {
+        if (closesChanged) {
             changes.push({
                 field: 'Registration closing time',
                 oldText: origCloses ? `${fmtSGT(origCloses)} SGT` : 'No closing date',
                 newText: propCloses ? `${fmtSGT(propCloses)} SGT` : 'No closing date'
             });
         }
-        return { hasProtected: changes.length > 0, changes };
+        const requiresReview = dateTimeChanged || closesChanged;
+        const requiresConfirm = dateTimeChanged || venueChanged;
+        return {
+            hasProtected: requiresReview || requiresConfirm,
+            changes,
+            dateTimeChanged, venueChanged, closesChanged,
+            requiresReview,
+            requiresConfirm,
+            requiresReason: requiresConfirm
+        };
     }
 
-    function refreshEventImpactReview() {
+    function refreshEventImpactReview(event) {
         const panel = document.getElementById('ev-impact-panel');
         const summary = document.getElementById('ev-impact-summary');
         if (!panel || !summary) return;
-        if (!editingEventId || !editingEventOrig || !editingEventOrig.registration_started_at) {
-            panel.classList.add('hidden');
-            return;
+        const reviewCb = document.getElementById('ev-impact-reviewed');
+        const confirmCb = document.getElementById('ev-impact-confirm');
+        const changedId = event && event.target && event.target.id;
+
+        // Any edit to a field invalidates the acknowledgements that cover that field.
+        if (['ev-date', 'ev-start', 'ev-end', 'ev-closes'].includes(changedId)) {
+            if (reviewCb) reviewCb.checked = false;
+            impactReviewSignatures.review = null;
         }
+        if (['ev-date', 'ev-start', 'ev-end', 'ev-venue'].includes(changedId)) {
+            if (confirmCb) confirmCb.checked = false;
+            impactReviewSignatures.confirm = null;
+        }
+
         const prop = getProposedEventValues();
-        const { hasProtected, changes } = computeProtectedChanges(editingEventOrig, prop);
-        const capChanged = Number.isInteger(prop.capacity) && prop.capacity !== editingEventOrig.max_capacity;
-        if (!hasProtected && !capChanged) {
-            panel.classList.add('hidden');
+        const keys = impactReviewKeys(prop);
+        if (reviewCb && !reviewCb.checked) impactReviewSignatures.review = null;
+        if (confirmCb && !confirmCb.checked) impactReviewSignatures.confirm = null;
+        // Also catch programmatic value changes made without an input/change event.
+        if (reviewCb && reviewCb.checked && impactReviewSignatures.review && impactReviewSignatures.review !== keys.reviewKey) {
+            reviewCb.checked = false;
+            impactReviewSignatures.review = null;
+        }
+        if (confirmCb && confirmCb.checked && impactReviewSignatures.confirm && impactReviewSignatures.confirm !== keys.confirmKey) {
+            confirmCb.checked = false;
+            impactReviewSignatures.confirm = null;
+        }
+
+        if (!impactReviewApplies()) {
+            resetImpactReviewState();
             return;
         }
+        const review = computeProtectedChanges(editingEventOrig, prop);
+        if (!review.hasProtected) {
+            resetImpactReviewState();
+            return;
+        }
+
+        const orig = editingEventOrig;
+        const currentClosing = orig.registration_closes_at ? `${fmtSGT(orig.registration_closes_at)} SGT` : 'No closing date';
+        const capChanged = Number.isInteger(prop.capacity) && prop.capacity !== orig.max_capacity;
         const lines = [
-            `<div><strong>Event:</strong> ${sanitise(editingEventOrig.description)}</div>`,
-            `<div><strong>Current counts:</strong> ${sanitise(String(editingEventOrig.registered_count || 0))} Registered · ${sanitise(String(editingEventOrig.waitlisted_count || 0))} Waitlisted</div>`
+            `<div><strong>Event:</strong> ${sanitise(orig.description)}</div>`,
+            `<div><strong>Current details:</strong> ${sanitise(fmtEventDate(orig.event_date))} ${sanitise(fmtTime(orig.start_time))}-${sanitise(fmtTime(orig.end_time))} · ${sanitise(orig.venue)} · ${sanitise(currentClosing)}</div>`,
+            `<div><strong>Current counts:</strong> ${sanitise(String(orig.registered_count ?? 0))} Registered · ${sanitise(String(orig.waitlisted_count ?? 0))} Waitlisted</div>`,
+            '<div style="font-weight:600;margin-top:6px;">Proposed changes:</div>'
         ];
-        changes.forEach(c => {
+        review.changes.forEach(c => {
             lines.push(`<div><strong>${sanitise(c.field)}:</strong> ${sanitise(c.oldText)} → <strong>${sanitise(c.newText)}</strong></div>`);
         });
         if (capChanged) {
-            const oldCap = editingEventOrig.max_capacity >= UNLIMITED_CAPACITY ? 'Unlimited' : String(editingEventOrig.max_capacity);
+            const oldCap = orig.max_capacity >= UNLIMITED_CAPACITY ? 'Unlimited' : String(orig.max_capacity);
             const newCap = prop.capacity >= UNLIMITED_CAPACITY ? 'Unlimited' : String(prop.capacity);
             lines.push(`<div><strong>Capacity:</strong> ${sanitise(oldCap)} → <strong>${sanitise(newCap)}</strong></div>`);
         }
         summary.innerHTML = lines.join('');
-        panel.classList.toggle('hidden', !hasProtected);
+
+        const reviewWrap = document.getElementById('ev-impact-review-wrap');
+        if (reviewWrap) reviewWrap.classList.toggle('hidden', !review.requiresReview);
+        const confirmWrap = document.getElementById('ev-impact-confirm-wrap');
+        if (confirmWrap) confirmWrap.classList.toggle('hidden', !review.requiresConfirm);
+        const reasonWrap = document.getElementById('ev-change-reason-wrap');
+        if (reasonWrap) reasonWrap.classList.toggle('hidden', !review.requiresReason);
+        if (!review.requiresReview && reviewCb) { reviewCb.checked = false; impactReviewSignatures.review = null; }
+        if (!review.requiresConfirm && confirmCb) { confirmCb.checked = false; impactReviewSignatures.confirm = null; }
+        panel.classList.remove('hidden');
     }
 
     async function saveEvent() {
@@ -864,15 +953,26 @@
         // The closing time is typed in Singapore time and stored as a UTC timestamp
         if (closesIso === undefined) return evNotify('The registration closing time is not valid.', 'error');
 
-        let reason = null;
-        if (editingEventId && editingEventOrig && editingEventOrig.registration_started_at) {
-            const { hasProtected } = computeProtectedChanges(editingEventOrig, { ...prop, capacity });
-            if (hasProtected) {
-                refreshEventImpactReview();
+        let impactReviewed = false, confirmImpact = false, changeReason = null;
+        if (impactReviewApplies()) {
+            refreshEventImpactReview();
+            const review = computeProtectedChanges(editingEventOrig, { ...prop, capacity });
+            if (review.hasProtected) {
+                const reviewCb = document.getElementById('ev-impact-reviewed');
                 const confirmCb = document.getElementById('ev-impact-confirm');
-                reason = (document.getElementById('ev-change-reason').value || '').trim();
-                if (!reason) return evNotify('A reason is required when changing date/time, venue, or registration closing time after registration has started.', 'error');
-                if (!confirmCb || !confirmCb.checked) return evNotify('Please confirm the impact review before saving protected changes.', 'error');
+                const reason = (document.getElementById('ev-change-reason').value || '').trim();
+                if (review.requiresReview && (!reviewCb || !reviewCb.checked)) {
+                    return evNotify('Please acknowledge the impact review before saving these changes.', 'error');
+                }
+                if (review.requiresConfirm && (!confirmCb || !confirmCb.checked)) {
+                    return evNotify('Please explicitly confirm the date/time or venue changes before saving.', 'error');
+                }
+                if (review.requiresReason && !reason) {
+                    return evNotify('An administrator reason is required when changing date/time or venue after registration has started.', 'error');
+                }
+                impactReviewed = review.requiresReview && !!(reviewCb && reviewCb.checked);
+                confirmImpact = review.requiresConfirm && !!(confirmCb && confirmCb.checked);
+                changeReason = review.requiresReason ? reason : null;
             }
         }
 
@@ -885,9 +985,11 @@
                 p_venue: venue, p_suitable_for: suitable.length ? suitable : null,
                 p_note: note, p_max_capacity: capacity,
                 p_in_boundary_only: inBoundaryOnly,
-                p_registration_closes_at: closesIso
+                p_registration_closes_at: closesIso,
+                p_impact_reviewed: impactReviewed,
+                p_confirm_impact: confirmImpact,
+                p_change_reason: changeReason
             };
-            if (editingEventId) payload.p_reason = reason;
             const { error } = await supabaseClient.rpc('upsert_event', payload);
             if (error) throw error;
             const wasEdit = !!editingEventId;
@@ -940,10 +1042,7 @@
         toggleCapacityInput();
         document.getElementById(ev.in_boundary_only ? 'ev-boundary-in' : 'ev-boundary-all').checked = true;
         document.getElementById('ev-closes').value = isoToSgtInput(ev.registration_closes_at);
-        const reasonEl = document.getElementById('ev-change-reason');
-        if (reasonEl) reasonEl.value = '';
-        const confirmEl = document.getElementById('ev-impact-confirm');
-        if (confirmEl) confirmEl.checked = false;
+        resetImpactReviewState();
         renderSuitableCheckboxes(ev.suitable_for || []);
         refreshEventImpactReview();
         document.getElementById('ev-form-title').textContent = 'Edit event';
