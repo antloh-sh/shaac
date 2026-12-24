@@ -998,3 +998,251 @@
         if (confirmWrap) confirmWrap.classList.toggle('hidden', !review.requiresConfirm);
         const reasonWrap = document.getElementById('ev-change-reason-wrap');
         if (reasonWrap) reasonWrap.classList.toggle('hidden', !review.requiresReason);
+        if (!review.requiresReview && reviewCb) { reviewCb.checked = false; impactReviewSignatures.review = null; }
+        if (!review.requiresConfirm && confirmCb) { confirmCb.checked = false; impactReviewSignatures.confirm = null; }
+        panel.classList.remove('hidden');
+    }
+
+    async function saveEvent() {
+        const prop = getProposedEventValues();
+        const { description, date, start, end, venue, closesIso, note, inBoundaryOnly } = prop;
+        let capacity = prop.capacity;
+        if (!description) return evNotify('Description is required.', 'error');
+        if (!date)  return evNotify('Date is required.', 'error');
+        if (!start || !end) return evNotify('Start and end times are required.', 'error');
+        if (end <= start)   return evNotify('End time must be after the start time.', 'error');
+        if (!venue) return evNotify('Venue is required.', 'error');
+        if (!document.getElementById('ev-unlimited').checked) {
+            capacity = parseInt(document.getElementById('ev-capacity').value, 10);
+            if (!Number.isInteger(capacity) || capacity < 1 || capacity >= UNLIMITED_CAPACITY) {
+                return evNotify('Capacity must be a whole number from 1 to 998 (or tick Unlimited).', 'error');
+            }
+        } else {
+            capacity = UNLIMITED_CAPACITY;
+        }
+        // Stage 1: Frontend capacity reduction check against current Registered count
+        if (editingEventId && editingEventOrig && capacity < UNLIMITED_CAPACITY) {
+            const regCount = Number(editingEventOrig.registered_count || 0);
+            if (capacity < regCount) {
+                return evNotify(
+                    `Cannot reduce capacity to ${capacity}: there are currently ${regCount} Registered attendees (minimum permitted capacity: ${regCount}). Existing registrations are not cancelled.`,
+                    'error'
+                );
+            }
+        }
+        // The closing time is typed in Singapore time and stored as a UTC timestamp
+        if (closesIso === undefined) return evNotify('The registration closing time is not valid.', 'error');
+
+        let impactReviewed = false, confirmImpact = false, changeReason = null;
+        if (impactReviewApplies()) {
+            refreshEventImpactReview();
+            const review = computeProtectedChanges(editingEventOrig, { ...prop, capacity });
+            if (review.hasProtected) {
+                const reviewCb = document.getElementById('ev-impact-reviewed');
+                const confirmCb = document.getElementById('ev-impact-confirm');
+                const reason = (document.getElementById('ev-change-reason').value || '').trim();
+                if (review.requiresReview && (!reviewCb || !reviewCb.checked)) {
+                    return evNotify('Please acknowledge the impact review before saving these changes.', 'error');
+                }
+                if (review.requiresConfirm && (!confirmCb || !confirmCb.checked)) {
+                    return evNotify('Please explicitly confirm the date/time or venue changes before saving.', 'error');
+                }
+                if (review.requiresReason && !reason) {
+                    return evNotify('An administrator reason is required when changing date/time or venue after registration has started.', 'error');
+                }
+                impactReviewed = review.requiresReview && !!(reviewCb && reviewCb.checked);
+                confirmImpact = review.requiresConfirm && !!(confirmCb && confirmCb.checked);
+                changeReason = review.requiresReason ? reason : null;
+            }
+        }
+
+        const suitable = [...document.querySelectorAll('.ev-suitable-cb')].filter(cb => cb.checked).map(cb => cb.value);
+        const btn = document.getElementById('ev-save-btn');
+        btn.disabled = true;
+        try {
+            const payload = {
+                p_id: editingEventId, p_description: description, p_event_date: date, p_start_time: start, p_end_time: end,
+                p_venue: venue, p_suitable_for: suitable.length ? suitable : null,
+                p_note: note, p_max_capacity: capacity,
+                p_in_boundary_only: inBoundaryOnly,
+                p_registration_closes_at: closesIso,
+                p_impact_reviewed: impactReviewed,
+                p_confirm_impact: confirmImpact,
+                p_change_reason: changeReason
+            };
+            const { error } = await supabaseClient.rpc('upsert_event', payload);
+            if (error) throw error;
+            const wasEdit = !!editingEventId;
+            resetEventForm();
+            evNotify(wasEdit ? 'Event updated.' : 'Event created.', 'success');
+            await loadEventsAdmin();
+        } catch (err) {
+            console.error('Save event failed:', err);
+            evNotify(friendlyError(err.message) || 'Could not save the event.', 'error');
+        } finally { btn.disabled = false; }
+    }
+
+    async function loadEventsAdmin() {
+        const listEl = document.getElementById('events-list');
+        const { data, error } = await supabaseClient.rpc('get_active_events', { include_past: document.getElementById('ev-show-past').checked });
+        if (error) { listEl.innerHTML = `<div class="message error">${sanitise(error.message)}</div>`; return; }
+        eventsAdminCache = data || [];
+        if (eventsAdminCache.length === 0) { listEl.innerHTML = '<div class="empty-state">No events yet.</div>'; return; }
+        listEl.innerHTML = eventsAdminCache.map(ev => {
+            const chips = (ev.suitable_for || []).map(s => `<span class="chip chip-none">${sanitise(s)}</span>`).join('');
+            const closes = ev.registration_closes_at ? `⏰ Closes ${fmtSGT(ev.registration_closes_at)} SGT` : '⏰ No closing date';
+            return `<div class="reg-card">
+                <strong>${sanitise(ev.description)}</strong>${isPastEvent(ev) ? ' <span class="chip chip-cancelled">Past</span>' : ''}
+                <div class="sub">${sanitise(fmtEventDate(ev.event_date))} · ${sanitise(fmtTime(ev.start_time))}-${sanitise(fmtTime(ev.end_time))} · ${sanitise(ev.venue)}</div>
+                <div class="sub">${sanitise(capacityText(ev))}${ev.waitlisted_count > 0 ? ' · ' + sanitise(String(ev.waitlisted_count)) + ' waitlisted' : ''}</div>
+                <div class="sub">${sanitise(closes)}</div>
+                <div style="margin-top:6px;">${eventTypeChip(ev)}${chips}</div>
+                ${ev.note ? `<div class="sub">📝 ${sanitise(ev.note)}</div>` : ''}
+                ${UUID_RE.test(ev.id) ? `<div class="reg-actions">
+                    <button style="background:#8b5cf6;" onclick="editEvent('${ev.id}')">Edit</button>
+                    <button style="background:#dc2626;" onclick="deleteEvent('${ev.id}')">Remove</button></div>` : ''}
+            </div>`;
+        }).join('');
+    }
+
+    function editEvent(id) {
+        const ev = eventsAdminCache.find(e => e.id === id);
+        if (!ev) return;
+        editingEventId = id;
+        editingEventOrig = Object.assign({}, ev);
+        document.getElementById('ev-description').value = ev.description || '';
+        document.getElementById('ev-date').value  = ev.event_date || '';
+        document.getElementById('ev-start').value = fmtTime(ev.start_time);
+        document.getElementById('ev-end').value   = fmtTime(ev.end_time);
+        document.getElementById('ev-venue').value = ev.venue || '';
+        document.getElementById('ev-note').value  = ev.note || '';
+        const unlimited = ev.max_capacity >= UNLIMITED_CAPACITY;
+        document.getElementById('ev-unlimited').checked = unlimited;
+        document.getElementById('ev-capacity').value = unlimited ? '' : String(ev.max_capacity);
+        toggleCapacityInput();
+        document.getElementById(ev.in_boundary_only ? 'ev-boundary-in' : 'ev-boundary-all').checked = true;
+        document.getElementById('ev-closes').value = isoToSgtInput(ev.registration_closes_at);
+        resetImpactReviewState();
+        renderSuitableCheckboxes(ev.suitable_for || []);
+        refreshEventImpactReview();
+        document.getElementById('ev-form-title').textContent = 'Edit event';
+        document.getElementById('ev-save-btn').textContent = 'Save changes';
+        document.getElementById('ev-cancel-edit-btn').classList.remove('hidden');
+        document.getElementById('ev-feedback').classList.add('hidden');
+        const title = document.getElementById('ev-form-title');
+        if (title.scrollIntoView) title.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    }
+
+    function setEventRemovalError(message) {
+        const errEl = document.getElementById('ev-remove-error');
+        if (!errEl) return;
+        errEl.textContent = message || '';
+        errEl.classList.toggle('hidden', !message);
+    }
+
+    function focusEventsList() {
+        const listEl = document.getElementById('events-list');
+        if (listEl && typeof listEl.focus === 'function') listEl.focus();
+    }
+
+    function hideEventRemovalModal(restoreFocus = true) {
+        const modal = document.getElementById('ev-remove-modal');
+        if (modal) {
+            modal.classList.add('hidden');
+            modal.removeAttribute('aria-busy');
+        }
+        pendingRemoveEventId = null;
+        removeEventInProgress = false;
+        setEventRemovalError('');
+        const confirmBtn = document.getElementById('ev-remove-confirm-btn');
+        if (confirmBtn) { confirmBtn.disabled = false; confirmBtn.textContent = 'Confirm removal'; }
+        const cancelBtn = document.getElementById('ev-remove-cancel-btn');
+        if (cancelBtn) cancelBtn.disabled = false;
+        const lastFocus = evRemoveLastFocus;
+        evRemoveLastFocus = null;
+        if (restoreFocus) {
+            if (lastFocus && document.contains(lastFocus) && lastFocus.focus) {
+                try { lastFocus.focus(); }
+                catch (_) { focusEventsList(); } // triggering control may have been re-rendered
+            } else {
+                focusEventsList();
+            }
+        }
+    }
+
+    function closeEventRemovalModal() {
+        if (removeEventInProgress) return;      // cannot cancel a removal already sent to the database
+        hideEventRemovalModal(true);
+    }
+
+    function deleteEvent(id) {
+        const modal = document.getElementById('ev-remove-modal');
+        if (!modal || removeEventInProgress) return;
+        const ev = id ? eventsAdminCache.find(e => e.id === id) : null;
+        if (!ev || !UUID_RE.test(ev.id)) {
+            evNotify('This event could not be found. Please refresh the event list and try again.', 'error');
+            return;
+        }
+        const details = document.getElementById('ev-remove-details');
+        if (details) {
+            details.innerHTML =
+                `<div><strong>Description:</strong> ${sanitise(ev.description || '')}</div>` +
+                `<div><strong>Event date:</strong> ${sanitise(fmtEventDate(ev.event_date))}</div>` +
+                `<div><strong>Start / end time:</strong> ${sanitise(fmtTime(ev.start_time))} – ${sanitise(fmtTime(ev.end_time))}</div>` +
+                `<div><strong>Venue:</strong> ${sanitise(ev.venue || '')}</div>` +
+                `<div style="margin-top:6px;"><strong>Current Registered count:</strong> ${sanitise(String(ev.registered_count ?? 0))}</div>` +
+                `<div><strong>Current Waitlisted count:</strong> ${sanitise(String(ev.waitlisted_count ?? 0))}</div>`;
+        }
+        pendingRemoveEventId = ev.id;
+        evRemoveLastFocus = document.activeElement;
+        setEventRemovalError('');
+        const confirmBtn = document.getElementById('ev-remove-confirm-btn');
+        if (confirmBtn) { confirmBtn.disabled = false; confirmBtn.textContent = 'Confirm removal'; }
+        const cancelBtn = document.getElementById('ev-remove-cancel-btn');
+        if (cancelBtn) cancelBtn.disabled = false;
+        modal.classList.remove('hidden');
+        if (cancelBtn) cancelBtn.focus();       // default / safe action
+    }
+
+    async function confirmEventRemoval() {
+        if (removeEventInProgress) return;      // duplicate-click guard
+        const modal = document.getElementById('ev-remove-modal');
+        if (!modal || modal.classList.contains('hidden')) return;
+        const id = pendingRemoveEventId;
+        const ev = id ? eventsAdminCache.find(e => e.id === id) : null;
+        if (!id || !ev || !UUID_RE.test(id)) {
+            hideEventRemovalModal(true);
+            evNotify('This event is no longer in the current event list. No removal request was sent.', 'error');
+            return;
+        }
+
+        removeEventInProgress = true;
+        const confirmBtn = document.getElementById('ev-remove-confirm-btn');
+        const cancelBtn = document.getElementById('ev-remove-cancel-btn');
+        if (confirmBtn) { confirmBtn.disabled = true; confirmBtn.textContent = 'Removing...'; }
+        if (cancelBtn) cancelBtn.disabled = true;
+        modal.setAttribute('aria-busy', 'true');
+        setEventRemovalError('');
+        if (modal.focus) modal.focus();
+
+        try {
+            const { error } = await supabaseClient.rpc('soft_delete_event', { p_event_id: id });
+            if (error) throw error;
+            hideEventRemovalModal(false);
+            if (editingEventId === id) resetEventForm();
+            evNotify('Event removed.', 'success');
+            await loadEventsAdmin();
+            focusEventsList(); // return keyboard focus to the refreshed event list
+        } catch (err) {
+            console.error('Remove event failed:', err);
+            const msg = friendlyError(err && err.message) || 'Could not remove the event.';
+            setEventRemovalError(msg);
+            evNotify(msg, 'error');
+            // Restore buttons while leaving the modal open; no success message or list removal.
+            removeEventInProgress = false;
+            modal.removeAttribute('aria-busy');
+            if (confirmBtn) { confirmBtn.disabled = false; confirmBtn.textContent = 'Confirm removal'; }
+            if (cancelBtn) cancelBtn.disabled = false;
+            if (cancelBtn && cancelBtn.focus) cancelBtn.focus();
+        }
+    }
