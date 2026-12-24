@@ -646,7 +646,7 @@
             const strictOutside = ev && ev.in_boundary_only && r.outside_boundary;
             return `<div class="reg-card" id="reg-row-${sanitise(r.id)}">
                 <div style="display:flex;justify-content:space-between;gap:8px;">
-                    <div>${r.householdid ? `<span title="Household ${sanitise(r.householdid)}">🏠 </span>` : ''}<strong>${sanitise(r.fullname)}</strong>
+                    <div><strong>${r.householdid ? `<span title="Household ${sanitise(r.householdid)}">🏠 </span>` : ''}${sanitise(r.fullname)}</strong>
                         <div class="sub">${sanitise(r.nric)} · ${sanitise(String(calcAge(r.dateofbirth)))} yrs${r.gender ? ' · ' + sanitise(r.gender) : ''}</div></div>
                     <div style="text-align:right;">${statusChip(r.status)}${r.waitlist_position ? `<div class="sub">#${sanitise(String(r.waitlist_position))} in queue</div>` : ''}</div>
                 </div>
