@@ -638,7 +638,7 @@
                     console.error('Registration updated, but refresh failed:', refreshError);
                     refreshResult = false;
                 }
-                if (refreshResult === false) {
+                if (refreshResult !== true) {
                     regNotify('Registration updated, but the displayed list may be stale. Please refresh the registrations.', 'warn');
                 } else {
                     regNotify('Registration updated.', 'success');
