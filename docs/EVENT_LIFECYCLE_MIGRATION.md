@@ -4,7 +4,7 @@
 
 This repository has no established `supabase/migrations/` directory or tracked migration history. This change introduces `supabase/migrations/` as the forward-migration location. The existing root-level `event_registration.sql` is a legacy re-runnable script and is **not** treated as the deployed database baseline.
 
-The migration is additive. It does not replace the existing `upsert_event`, `get_active_events`, `register_for_event`, `get_event_registrations`, `export_event_registrations`, or `soft_delete_event` function bodies. Instead it adds lifecycle columns, database guards, lifecycle RPCs, an append-only lifecycle audit table, and a scheduler. Existing `event_change_history` is not read, altered, truncated, or dropped.
+The migrations are additive. Stage 2B-1 does not replace the existing `upsert_event`, `get_active_events`, `register_for_event`, `get_event_registrations`, `export_event_registrations`, or `soft_delete_event` function bodies. Stage 2B-2 replaces only the deployed `cancel_event_registration` and `promote_waitlisted_member` definitions to add one private marker INSERT immediately before each existing status UPDATE; their other statements and ordering are retained. `update_event_registration` and `register_for_event` remain unchanged. The migrations add lifecycle columns, database guards, lifecycle RPCs, a registration status UPDATE guard, an append-only lifecycle audit table, and a scheduler. Existing `event_change_history` is not read, altered, truncated, or dropped.
 
 **Do not run `supabase db push` until the manually maintained production schema has been reconciled with Supabase migration history and the owner has approved a baseline procedure.** This migration is not a complete fresh-install schema.
 
@@ -69,7 +69,7 @@ The migration never unschedules, updates or replaces existing jobs. It adds a ne
 
 ## Pre-application checks still required
 
-Read-only live inspection has confirmed the deployed 14-argument upsert_event signature and its impact-review safeguards, the register/cancel/detail-update RPC signatures and relevant bodies, the event/registration triggers and indexes, key constraints, and the current Cron jobs. This inspection was not a full schema-only export and did not verify every table ACL, RLS policy, dependency or status-writing path. Before live application, the database owner must still reconcile the full deployed DDL and migration history and verify:
+Read-only live inspection has confirmed the deployed 14-argument upsert_event signature and its impact-review safeguards, the register/cancel/detail-update/promotion RPC signatures and relevant bodies, the event/registration triggers and indexes, key constraints, and the current Cron jobs. This inspection was not a full schema-only export and did not verify every table ACL, RLS policy, dependency or status-writing path. Before live application, the database owner must still reconcile the full deployed DDL and migration history and verify:
 
 - Confirm `aac_events.id` is UUID and that `event_registrations.event_id` references it.
 - Confirm the exact deployed `aac_events` legacy column types and the `event_registrations(event_id,status)` columns.
@@ -124,4 +124,4 @@ The migration attaches two audit triggers to `public.aac_events`: `trg_audit_aac
 
 The instant synchronization trigger is `trg_00_sync_aac_event_instants`. PostgreSQL orders same-kind triggers alphabetically, so this trigger runs before the lifecycle BEFORE guard when one UPDATE changes both event times and lifecycle state. Changes to legacy `event_date`, `start_time` or `end_time` are authoritative and recalculate both `event_start_at` and `event_end_at` in `Asia/Singapore`, preserving the existing 14-argument `upsert_event` write path without replacing its body or impact-review safeguards. Direct changes to either instant are accepted only if both resulting instants exactly match the legacy date/time representation; inconsistent writes raise an exception.
 
-All new SECURITY DEFINER functions use `SET search_path = pg_catalog` only. Application relations, functions and private context objects are schema-qualified (`public.`, `auth.`, and `shaac_private.`); no writable or untrusted schema is placed ahead of system objects.
+New lifecycle SECURITY DEFINER functions use `SET search_path = pg_catalog` only. Stage 2B-2 preserves the deployed cancellation and promotion RPC setting `SET search_path TO 'pg_catalog', 'public'` exactly. Application relations and private marker objects are schema-qualified (`public.`, `auth.`, and `shaac_private.`); no additional writable or untrusted schema is placed ahead of system objects.
