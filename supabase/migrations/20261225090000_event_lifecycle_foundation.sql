@@ -780,17 +780,23 @@ BEGIN
         RAISE EXCEPTION 'Multiple Cron jobs already use shaac-event-lifecycle-5min; none were modified.';
     END IF;
 
-    SELECT jobid, schedule, command INTO v_existing
+    SELECT jobid, schedule, command, active, username INTO v_existing
     FROM cron.job
     WHERE jobname='shaac-event-lifecycle-5min'
     ORDER BY jobid
     LIMIT 1;
 
     IF FOUND THEN
-        IF v_existing.schedule <> '*/5 * * * *' OR btrim(v_existing.command) <> v_command THEN
-            RAISE EXCEPTION 'Cron job shaac-event-lifecycle-5min already exists with a different schedule or command; it was not modified.';
+        IF v_existing.schedule IS DISTINCT FROM '*/5 * * * *'
+           OR btrim(v_existing.command) IS DISTINCT FROM v_command
+           OR v_existing.active IS DISTINCT FROM true
+           OR v_existing.username IS DISTINCT FROM current_user THEN
+            RAISE EXCEPTION
+                'Cron job shaac-event-lifecycle-5min is unsuitable (expected schedule */5 * * * *, command %, active=true, username=%; found schedule %, active %, username %). The existing job was not modified.',
+                v_command, current_user, v_existing.schedule,
+                v_existing.active, v_existing.username;
         END IF;
-        -- Exact existing job: leave it untouched (idempotent re-run).
+        -- Exact active job under the migration execution role: leave untouched.
     ELSE
         PERFORM cron.schedule('shaac-event-lifecycle-5min', '*/5 * * * *', v_command);
     END IF;
