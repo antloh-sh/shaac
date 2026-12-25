@@ -81,9 +81,8 @@ BEGIN
  PERFORM public.upsert_event(v_event,'fixture event',(now() AT TIME ZONE 'Asia/Singapore')::date+4,
    '10:00','11:00','Fixture venue',ARRAY['Adults'],NULL,1,false,NULL,true,true,'approved fixture change');
 
- -- The INSERT guard is not an UPDATE guard: explicitly document and test that
- -- the confirmed RPCs do not set status. A privileged direct UPDATE is outside
- -- this migration's protection and is not attempted here.
+ -- Registration status UPDATE authorization is exercised separately in
+ -- registration_status_assertions.sql, including direct application-role attempts.
  IF position('p_impact_reviewed' in v_after)=0 OR position('p_confirm_impact' in v_after)=0 OR position('p_change_reason' in v_after)=0 THEN
    RAISE EXCEPTION 'Fixture test-double impact-review safeguards missing after migration';
  END IF;
