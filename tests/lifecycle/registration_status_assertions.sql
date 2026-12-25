@@ -256,7 +256,7 @@ BEFORE UPDATE OF status ON public.event_registrations
 FOR EACH ROW EXECUTE FUNCTION public.fixture_registration_update_fault();
 
 CREATE OR REPLACE FUNCTION public.fixture_registration_nested_status_update()
-RETURNS trigger LANGUAGE plpgsql AS $
+RETURNS trigger LANGUAGE plpgsql AS $nested$
 DECLARE
     v_nested_id uuid;
 BEGIN
@@ -269,7 +269,7 @@ BEGIN
         WHERE id=v_nested_id AND status='Registered';
     END IF;
     RETURN NULL;
-END $;
+END $nested$;
 CREATE TRIGGER fixture_registration_nested_status_update
 AFTER UPDATE OF status ON public.event_registrations
 FOR EACH ROW EXECUTE FUNCTION public.fixture_registration_nested_status_update();
