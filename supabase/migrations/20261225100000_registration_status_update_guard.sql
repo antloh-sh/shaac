@@ -58,10 +58,6 @@ CREATE TABLE shaac_private.registration_status_marker (
         (transaction_id, backend_pid, registration_id, old_status, new_status, operation)
 );
 
-CREATE INDEX registration_status_marker_lookup_idx
-    ON shaac_private.registration_status_marker
-       (transaction_id, backend_pid, registration_id, old_status, new_status, operation);
-
 REVOKE ALL ON TABLE shaac_private.registration_status_marker
     FROM PUBLIC, anon, authenticated, service_role;
 
