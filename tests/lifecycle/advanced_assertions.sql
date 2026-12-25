@@ -24,6 +24,14 @@ BEGIN
   e:=public.upsert_event(NULL,'advanced timestamp event',(now() AT TIME ZONE 'Asia/Singapore')::date+5,
        '10:00','11:00','Fixture venue',NULL,NULL,5,false,NULL,false,false,NULL);
   PERFORM public.publish_event(e);
+  PERFORM set_config('shaac.test_role','unauthorised',false);
+  BEGIN
+    PERFORM public.register_for_event(e,'S1234567D','Unauthorised','1980-01-01');
+    RAISE EXCEPTION 'Unauthorised registration unexpectedly succeeded';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM='Unauthorised registration unexpectedly succeeded' THEN RAISE; END IF;
+  END;
+  PERFORM set_config('shaac.test_role','admin',false);
   before_count:=(SELECT count(*) FROM public.event_lifecycle_history WHERE event_id=e);
   BEGIN
     PERFORM public.cancel_event(e,'forced failure');
@@ -63,6 +71,7 @@ BEGIN
   PERFORM public.publish_event(ended);
   PERFORM public.upsert_event(ended,'scheduler completion event',(now() AT TIME ZONE 'Asia/Singapore')::date-1,
        '10:00','11:00','Fixture venue',NULL,NULL,5,false,NULL,false,false,NULL);
+  PERFORM set_config('request.jwt.claim.sub','',false); -- Cron has no authenticated JWT subject.
   v_count:=public.process_event_lifecycle();
   IF v_count<1 OR (SELECT lifecycle_status FROM public.aac_events WHERE id=ended)<>'Completed' THEN
     RAISE EXCEPTION 'Scheduler did not complete the overdue event';
