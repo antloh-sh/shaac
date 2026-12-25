@@ -17,7 +17,27 @@ The migration is additive. It does not replace the existing `upsert_event`, `get
 - Admin RPCs: `publish_event(uuid)`, `close_event(uuid)`, `reopen_event(uuid)`, `cancel_event(uuid,text)`.
 - `process_event_lifecycle()`, scheduled every five minutes under the unique job name `shaac-event-lifecycle-5min`.
 
+## Event date/time representation and single-day limitation
+
+The deployed application contract has one event_date, one start_time, and one end_time. The deployed table also enforces end_time > start_time; the existing 14-argument upsert_event accepts one date and two time values. The migration therefore derives both instants from the same event_date:
+
+- event_start_at = (event_date + start_time) AT TIME ZONE 'Asia/Singapore'
+- event_end_at = (event_date + end_time) AT TIME ZONE 'Asia/Singapore'
+
+This is a same-calendar-day representation. It does not support an event whose end is on the following date or any later date. The current table constraint and upsert validation also reject an end time earlier than or equal to the start time, so an overnight event cannot be represented by the existing application contract. Do not infer that the business will never need multi-day events: the current schema simply has no separate end-date field.
+
+If multi-day events are required, make a separate, coordinated schema/application change before extending this migration:
+1. Add explicit event_start_date and event_end_date (or an equivalent pair of local date-time fields) and validate the end instant is later than the start instant.
+2. Update the event editor, validation, display, event queries, exports, registration deadline comparisons and scheduler to use the two dates.
+3. Introduce a versioned upsert RPC or a carefully reviewed signature migration that accepts both dates. Preserve the existing 14-argument upsert_event and its impact-review safeguards until callers have been migrated.
+4. Define a deterministic legacy backfill for existing same-day rows and a compatibility/deprecation plan for event_date, start_time and end_time.
+5. Add tests for overnight, multi-day, daylight/time-zone boundaries and end-before-start rejection.
+
+This lifecycle migration deliberately preserves the deployed same-day contract; it does not silently invent end dates.
+
 ## Backfill
+
+Lifecycle audit history for events that already exist begins at the migration's installation time. The migration does not create synthetic Draft or other historical transition rows for pre-existing events. Their initial lifecycle status is derived by the backfill below, but that derived status is not represented as a fabricated historical transition. Audit history records new event creation and lifecycle changes occurring after the audit triggers are installed.
 
 The migration uses actual rows, not event names, IDs or supplied example counts:
 
@@ -44,7 +64,7 @@ It updates no rows in `event_registrations`. Legacy `event_date`, `start_time`, 
 
 ## Cron safety
 
-The migration never unschedules, updates or replaces existing jobs. It adds a new uniquely named job only if that name is unused. If the name already exists with a different schedule/command, migration fails with a clear error. If the exact job already exists, it is left untouched. The birthday notifier and every other existing job remain untouched.
+The migration never unschedules, updates or replaces existing jobs. It adds a new uniquely named job only if that name is unused. If the name already exists with a different schedule/command, migration fails with a clear error. If the exact job already exists, it is left untouched only when its schedule is */5 * * * *, command is select public.process_event_lifecycle();, active is true, and username equals the migration execution role (current_user). A same-name job with any mismatch—including an inactive job or a different execution role—causes a clear exception; it is never silently repaired. The birthday notifier and every other existing job remain untouched.
 
 ## Pre-application checks still required
 
@@ -65,9 +85,21 @@ The migration deliberately fails if required legacy date/time fields contain NUL
 
 Because the project has manually maintained database objects, do not infer that adding a file under `supabase/migrations/` makes the existing production database migration-aware. The owner must first reconcile the deployed schema with Supabase CLI migration history (for example, using a reviewed baseline procedure in a separate change). Do not mark this migration applied or run it against production as part of this commit.
 
+## Registration-path review
+
+The inspected deployed functions have distinct write behaviours:
+
+- register_for_event(uuid,text,text,date,text,text,text,text,text) inserts a row into event_registrations. The new BEFORE INSERT lifecycle trigger therefore applies to the existing SECURITY DEFINER RPC without replacing its body. The RPC retains its advisory-lock, duplicate, capacity/waitlist, resident snapshot and registration-start timestamp behaviour.
+- cancel_event_registration(uuid,text) updates an existing row to Cancelled; it does not insert or reactivate a row.
+- update_event_registration(uuid,text,date,text,text,text,text,text) updates participant detail fields only and filters out already-cancelled rows. It does not change status and cannot reactivate a cancelled registration.
+
+A new registration after cancellation is a new INSERT and is subject to the lifecycle INSERT guard. A waitlist promotion, if present in a deployed build, is an UPDATE of an already-active Waitlisted row to Registered, not creation or reactivation of a cancelled row; the INSERT guard does not govern that UPDATE. The reviewed live function inventory did not establish a deployed promote_waitlisted_member function, so its existence and any other direct status-writing path must be checked against the exact target schema before execution. The fixture tests the confirmed register/cancel/detail-update paths and separately asserts that the migration's INSERT guard cannot be mistaken for an UPDATE guard.
+
+Direct privileged SQL or a separately granted table UPDATE can bypass an INSERT-only trigger by changing registration status. This migration does not add a registration status UPDATE guard. Confirm deployed table ACLs/RLS and all status-writing functions before approval; if arbitrary active-status updates are permitted, design a separate guard and lock-order review rather than assuming this migration covers them.
+
 ## Validation status
 
-- Static review only; no live Supabase SQL was executed. The revised transition guard, history RPC and append-only controls have not yet been executed against PostgreSQL.
+- No PostgreSQL runtime tests were executed in this work session. The revised transition guard, history RPC, append-only controls, fixture, concurrency scripts and Cron preflight have not been executed against PostgreSQL.
 - No migration was applied.
 - No database rows, registration data, audit history, or Cron jobs were read or changed by this implementation.
 - The SQL test plan is in `tests/event_lifecycle_test_plan.md`. It must be run against a disposable PostgreSQL/Supabase-compatible environment after the deployed schema details are verified.
