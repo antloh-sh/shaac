@@ -49,6 +49,22 @@ This is a reproducible acceptance plan, not a claim that the tests have passed. 
 | 33 | Admin publishes/cancels via authorised RPC | Audit actor_type=administrator, actor_user_id equals auth.uid(), reason present |
 | 34 | Scheduler processes due transition with auth.uid() NULL | Audit actor_type=scheduler, actor_user_id NULL, scheduler reason present |
 | 35 | Non-scheduler transaction with auth.uid() NULL directly updates lifecycle status | Rejected; must not be attributed as scheduler |
+| 36 | Create an event through the existing admin upsert | Exactly one history row exists: previous_status NULL, new_status Draft, actor_type administrator, actor_user_id equals auth.uid(), creation reason present and changed_at non-NULL |
+| 37 | Publish a valid Draft event | Exactly one additional row records Draft → Open, administrator UUID, publish reason and timestamp |
+| 38 | Manually close an Open event | Exactly one additional row records Open → Closed with administrator UUID and close reason |
+| 39 | Reopen a Closed event before its deadline | Exactly one additional row records Closed → Open with administrator UUID and reopen reason |
+| 40 | Reopen a Closed event after its deadline | Exactly one additional row records Closed → Open with administrator UUID and deadline-override reason; override is true |
+| 41 | Cancel a Draft, Open or Closed event with a valid reason | Exactly one additional row records the actual previous status → Cancelled, administrator UUID and exact supplied reason |
+| 42 | Scheduler closes an Open event at its registration deadline | Exactly one Open → Closed row; actor_type scheduler, actor_user_id NULL, scheduler reason and timestamp |
+| 43 | Scheduler completes an Open or Closed event at event end | Exactly one previous-status → Completed row per event; actor_type scheduler, actor_user_id NULL and scheduler reason |
+| 44 | A lifecycle RPC fails after its private marker has been inserted (force a guard failure in the disposable fixture) | Event status and history count remain unchanged; failed subtransaction leaves no matching marker for the transaction/backend/event |
+| 45 | A lifecycle RPC rejects a transition before writing a marker | Event status and history count remain unchanged; no marker and no history row exist |
+| 46 | Staff/admin retrieves history after creation and each permitted transition | History RPC returns the newly generated rows with correct event filter, order, actor, reason and timestamp |
+| 47 | Legacy upsert changes event_date, start_time and/or end_time | Both absolute instants are recalculated from resulting legacy values in Asia/Singapore; legacy RPC signature/body and impact-review behavior remain unchanged |
+| 48 | Directly change event_start_at to an instant inconsistent with legacy fields | Statement is rejected; both stored instants and all legacy fields remain unchanged |
+| 49 | Directly change event_end_at to an instant inconsistent with legacy fields | Statement is rejected; both stored instants and all legacy fields remain unchanged |
+| 50 | Change legacy date/time and supply conflicting instant values in the same UPDATE | Legacy values remain authoritative; trigger replaces both supplied instants with exact derived values |
+| 51 | Update an instant column to its already-correct derived value | Accepted; the two representations remain equal |
 
 ## Security and attribution assertions
 
@@ -125,3 +141,30 @@ For Cron preservation, snapshot all existing `cron.job` columns (excluding any v
 - The migration's registration guard protects INSERT paths. Verify the deployed registration workflow does not use a different write path.
 - Verify the deployed `is_staff_or_admin()` role helper is the intended existing staff/admin authorization source for history retrieval.
 - Verify the Cron job execution role owns or can execute the restricted scheduler SECURITY DEFINER function; application roles, including `service_role`, must not receive scheduler-function EXECUTE.
+
+## Additional end-to-end audit and timestamp assertions
+
+**Audit cardinality, rollback and marker consumption**
+
+- Take the history count before each operation. Event creation must add exactly one Draft row. Each permitted administrator or scheduler transition must add exactly one row with the expected previous/new status, actor type, administrator UUID where applicable, reason and non-NULL timestamp. An update that changes both lifecycle status and deadline override still creates one row, not two.
+- Force a transition-guard failure after the lifecycle RPC has inserted its private marker, inside a PL/pgSQL exception subtransaction. After catching the exception, assert the event status and history count are unchanged and no matching `(txid_current(), pg_backend_pid(), event_id)` marker remains in `shaac_private.event_lifecycle_context` when inspected by the fixture owner. Repeat with a failure before marker insertion.
+- After successful auditing, assert no matching marker remains. If the AFTER audit trigger raises, the event update, audit insert and marker deletion must all roll back.
+
+**Timestamp consistency**
+
+```sql
+-- Legacy fields remain authoritative; verify both instants after the legacy upsert.
+SELECT event_start_at = (event_date + start_time) AT TIME ZONE 'Asia/Singapore',
+       event_end_at = (event_date + end_time) AT TIME ZONE 'Asia/Singapore'
+FROM public.aac_events WHERE id = :test_event_id;
+
+-- Each intentionally inconsistent direct instant update must raise an exception.
+UPDATE public.aac_events
+SET event_start_at = event_start_at + interval '1 hour'
+WHERE id = :test_event_id;
+UPDATE public.aac_events
+SET event_end_at = event_end_at + interval '1 hour'
+WHERE id = :test_event_id;
+```
+
+The failed direct updates must leave all old values unchanged. Also test a statement changing legacy fields and supplying conflicting instants: legacy-derived values must win. Verify the existing 14-argument `upsert_event` definition/body and impact-review behavior are unchanged.

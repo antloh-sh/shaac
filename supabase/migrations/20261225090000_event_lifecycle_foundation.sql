@@ -200,17 +200,51 @@ CREATE OR REPLACE FUNCTION public.sync_aac_event_instants()
 RETURNS trigger
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public, pg_catalog
-AS $$
+SET search_path = pg_catalog
+AS $
+DECLARE
+    v_legacy_fields_changed boolean := false;
+    v_instant_fields_changed boolean := false;
+    v_expected_start timestamptz;
+    v_expected_end timestamptz;
 BEGIN
     IF NEW.event_date IS NULL OR NEW.start_time IS NULL OR NEW.end_time IS NULL THEN
         RAISE EXCEPTION 'Event date, start time and end time are required.';
     END IF;
-    NEW.event_start_at := (NEW.event_date + NEW.start_time) AT TIME ZONE 'Asia/Singapore';
-    NEW.event_end_at := (NEW.event_date + NEW.end_time) AT TIME ZONE 'Asia/Singapore';
-    IF NEW.event_end_at <= NEW.event_start_at THEN
+
+    IF TG_OP = 'INSERT' THEN
+        v_legacy_fields_changed := true;
+    ELSE
+        v_legacy_fields_changed :=
+            NEW.event_date IS DISTINCT FROM OLD.event_date
+            OR NEW.start_time IS DISTINCT FROM OLD.start_time
+            OR NEW.end_time IS DISTINCT FROM OLD.end_time;
+        v_instant_fields_changed :=
+            NEW.event_start_at IS DISTINCT FROM OLD.event_start_at
+            OR NEW.event_end_at IS DISTINCT FROM OLD.event_end_at;
+    END IF;
+
+    v_expected_start := (NEW.event_date + NEW.start_time) AT TIME ZONE 'Asia/Singapore';
+    v_expected_end := (NEW.event_date + NEW.end_time) AT TIME ZONE 'Asia/Singapore';
+
+    -- Legacy date/time writes remain authoritative for the existing upsert_event
+    -- RPC. If those fields change, derive both absolute instants from them.
+    IF v_legacy_fields_changed THEN
+        NEW.event_start_at := v_expected_start;
+        NEW.event_end_at := v_expected_end;
+    -- Direct instant writes are allowed only when they exactly preserve the
+    -- Singapore-local legacy representation; otherwise reject the statement.
+    ELSIF v_instant_fields_changed
+       AND (NEW.event_start_at IS DISTINCT FROM v_expected_start
+            OR NEW.event_end_at IS DISTINCT FROM v_expected_end) THEN
+        RAISE EXCEPTION 'event_start_at/event_end_at must match event_date/start_time/end_time in Asia/Singapore.';
+    END IF;
+
+    IF NEW.event_start_at IS NULL OR NEW.event_end_at IS NULL
+       OR NEW.event_end_at <= NEW.event_start_at THEN
         RAISE EXCEPTION 'Event end must be later than event start.';
     END IF;
+
     IF NEW.lifecycle_status IS NULL THEN
         NEW.lifecycle_status := 'Draft';
     END IF;
@@ -219,11 +253,15 @@ BEGIN
     END IF;
     RETURN NEW;
 END;
-$$;
+$;
 
+-- PostgreSQL runs same-kind triggers alphabetically. The 00 prefix ensures
+-- timestamp synchronization runs before the lifecycle BEFORE guard when one
+-- UPDATE statement changes both legacy event times and lifecycle fields.
 DROP TRIGGER IF EXISTS trg_sync_aac_event_instants ON public.aac_events;
-CREATE TRIGGER trg_sync_aac_event_instants
-BEFORE INSERT OR UPDATE OF event_date, start_time, end_time
+DROP TRIGGER IF EXISTS trg_00_sync_aac_event_instants ON public.aac_events;
+CREATE TRIGGER trg_00_sync_aac_event_instants
+BEFORE INSERT OR UPDATE OF event_date, start_time, end_time, event_start_at, event_end_at
 ON public.aac_events
 FOR EACH ROW EXECUTE FUNCTION public.sync_aac_event_instants();
 
@@ -231,7 +269,7 @@ CREATE OR REPLACE FUNCTION public.audit_aac_event_lifecycle()
 RETURNS trigger
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public, shaac_private, pg_catalog
+SET search_path = pg_catalog
 AS $$
 DECLARE
     v_uid uuid := auth.uid();
@@ -280,7 +318,7 @@ CREATE OR REPLACE FUNCTION public.guard_aac_event_lifecycle_transition()
 RETURNS trigger
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public, shaac_private, pg_catalog
+SET search_path = pg_catalog
 AS $$
 DECLARE
     v_context shaac_private.event_lifecycle_context%ROWTYPE;
@@ -395,11 +433,22 @@ BEFORE INSERT OR UPDATE OF lifecycle_status, registration_deadline_override
 ON public.aac_events
 FOR EACH ROW EXECUTE FUNCTION public.guard_aac_event_lifecycle_transition();
 
+DROP TRIGGER IF EXISTS trg_audit_aac_event_lifecycle_insert ON public.aac_events;
+CREATE TRIGGER trg_audit_aac_event_lifecycle_insert
+AFTER INSERT ON public.aac_events
+FOR EACH ROW EXECUTE FUNCTION public.audit_aac_event_lifecycle();
+
+DROP TRIGGER IF EXISTS trg_audit_aac_event_lifecycle_update ON public.aac_events;
+CREATE TRIGGER trg_audit_aac_event_lifecycle_update
+AFTER UPDATE OF lifecycle_status, registration_deadline_override
+ON public.aac_events
+FOR EACH ROW EXECUTE FUNCTION public.audit_aac_event_lifecycle();
+
 CREATE OR REPLACE FUNCTION public.prevent_event_lifecycle_history_mutation()
 RETURNS trigger
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public, pg_catalog
+SET search_path = pg_catalog
 AS $$
 BEGIN
     RAISE EXCEPTION 'event_lifecycle_history is append-only; UPDATE, DELETE and TRUNCATE are prohibited.';
@@ -430,7 +479,7 @@ RETURNS TABLE (
 LANGUAGE plpgsql
 STABLE
 SECURITY DEFINER
-SET search_path = public, pg_catalog
+SET search_path = pg_catalog
 AS $$
 BEGIN
     IF auth.uid() IS NULL OR NOT COALESCE(public.is_staff_or_admin(), false) THEN
@@ -460,7 +509,7 @@ CREATE OR REPLACE FUNCTION public.guard_aac_event_soft_delete()
 RETURNS trigger
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public, pg_catalog
+SET search_path = pg_catalog
 AS $$
 BEGIN
     IF NEW.is_deleted IS TRUE AND OLD.is_deleted IS DISTINCT FROM TRUE THEN
@@ -486,7 +535,7 @@ CREATE OR REPLACE FUNCTION public.guard_event_registration_lifecycle()
 RETURNS trigger
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public, pg_catalog
+SET search_path = pg_catalog
 AS $$
 DECLARE
     v_event public.aac_events%ROWTYPE;
@@ -529,7 +578,7 @@ CREATE OR REPLACE FUNCTION public._set_event_lifecycle(
 RETURNS void
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public, pg_catalog
+SET search_path = pg_catalog
 AS $$
 DECLARE
     v_event public.aac_events%ROWTYPE;
@@ -608,14 +657,14 @@ CREATE OR REPLACE FUNCTION public.publish_event(p_event_id uuid)
 RETURNS void
 LANGUAGE sql
 SECURITY DEFINER
-SET search_path = public, pg_catalog
+SET search_path = pg_catalog
 AS $$ SELECT public._set_event_lifecycle(p_event_id, 'Open', NULL); $$;
 
 CREATE OR REPLACE FUNCTION public.close_event(p_event_id uuid)
 RETURNS void
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public, pg_catalog
+SET search_path = pg_catalog
 AS $$
 BEGIN
     PERFORM public._set_event_lifecycle(p_event_id, 'Closed', NULL);
@@ -626,21 +675,21 @@ CREATE OR REPLACE FUNCTION public.reopen_event(p_event_id uuid)
 RETURNS void
 LANGUAGE sql
 SECURITY DEFINER
-SET search_path = public, pg_catalog
+SET search_path = pg_catalog
 AS $$ SELECT public._set_event_lifecycle(p_event_id, 'Open', NULL); $$;
 
 CREATE OR REPLACE FUNCTION public.cancel_event(p_event_id uuid, p_reason text)
 RETURNS void
 LANGUAGE sql
 SECURITY DEFINER
-SET search_path = public, pg_catalog
+SET search_path = pg_catalog
 AS $$ SELECT public._set_event_lifecycle(p_event_id, 'Cancelled', p_reason); $$;
 
 CREATE OR REPLACE FUNCTION public.process_event_lifecycle()
 RETURNS integer
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public, shaac_private, pg_catalog
+SET search_path = pg_catalog
 AS $$
 DECLARE
     v_event_id uuid;

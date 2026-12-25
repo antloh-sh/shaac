@@ -71,3 +71,11 @@ Because the project has manually maintained database objects, do not infer that 
 - No migration was applied.
 - No database rows, registration data, audit history, or Cron jobs were read or changed by this implementation.
 - The SQL test plan is in `tests/event_lifecycle_test_plan.md`. It must be run against a disposable PostgreSQL/Supabase-compatible environment after the deployed schema details are verified.
+
+## Audit trigger attachment and timestamp integrity
+
+The migration attaches two audit triggers to `public.aac_events`: `trg_audit_aac_event_lifecycle_insert` runs AFTER INSERT and records exactly one initial Draft history row; `trg_audit_aac_event_lifecycle_update` runs AFTER UPDATE OF `lifecycle_status` and `registration_deadline_override` and records one row for an actual lifecycle/override change. Both invoke `public.audit_aac_event_lifecycle()`. The BEFORE transition guard validates the authority marker before the AFTER trigger reads it. The AFTER trigger inserts the history row and then deletes the marker. These operations and the event write are transactional, so an exception rolls back the status update, audit row and marker changes together.
+
+The instant synchronization trigger is `trg_00_sync_aac_event_instants`. PostgreSQL orders same-kind triggers alphabetically, so this trigger runs before the lifecycle BEFORE guard when one UPDATE changes both event times and lifecycle state. Changes to legacy `event_date`, `start_time` or `end_time` are authoritative and recalculate both `event_start_at` and `event_end_at` in `Asia/Singapore`, preserving the existing 14-argument `upsert_event` write path without replacing its body or impact-review safeguards. Direct changes to either instant are accepted only if both resulting instants exactly match the legacy date/time representation; inconsistent writes raise an exception.
+
+All new SECURITY DEFINER functions use `SET search_path = pg_catalog` only. Application relations, functions and private context objects are schema-qualified (`public.`, `auth.`, and `shaac_private.`); no writable or untrusted schema is placed ahead of system objects.
