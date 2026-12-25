@@ -35,14 +35,16 @@ BEGIN
     IF (SELECT status FROM public.event_registrations WHERE id=v_reg_registered)<>'Cancelled'
        OR (SELECT cancellation_reason FROM public.event_registrations WHERE id=v_reg_registered)<>'Registered cancellation test'
        OR (SELECT cancelled_by FROM public.event_registrations WHERE id=v_reg_registered)
-            IS DISTINCT FROM auth.uid() THEN
+            IS DISTINCT FROM auth.uid()
+       OR EXISTS (SELECT 1 FROM shaac_private.registration_status_marker WHERE registration_id=v_reg_registered) THEN
         RAISE EXCEPTION 'Registered -> Cancelled RPC path or audit fields failed.';
     END IF;
 
     PERFORM public.cancel_event_registration(v_reg_waitlisted,'Waitlisted cancellation test');
     IF (SELECT status FROM public.event_registrations WHERE id=v_reg_waitlisted)<>'Cancelled'
        OR (SELECT cancelled_by FROM public.event_registrations WHERE id=v_reg_waitlisted)
-            IS DISTINCT FROM auth.uid() THEN
+            IS DISTINCT FROM auth.uid()
+       OR EXISTS (SELECT 1 FROM shaac_private.registration_status_marker WHERE registration_id=v_reg_waitlisted) THEN
         RAISE EXCEPTION 'Waitlisted -> Cancelled RPC path or audit fields failed.';
     END IF;
 
@@ -102,7 +104,8 @@ BEGIN
        OR v_result->>'over_capacity'<>'false'
        OR (SELECT status FROM public.event_registrations WHERE id=v_p2)<>'Registered'
        OR (SELECT promoted_at FROM public.event_registrations WHERE id=v_p2) IS NULL
-       OR (SELECT promoted_by FROM public.event_registrations WHERE id=v_p2) IS DISTINCT FROM auth.uid() THEN
+       OR (SELECT promoted_by FROM public.event_registrations WHERE id=v_p2) IS DISTINCT FROM auth.uid()
+       OR EXISTS (SELECT 1 FROM shaac_private.registration_status_marker WHERE registration_id=v_p2) THEN
         RAISE EXCEPTION 'Earliest eligible promotion failed or audit fields/JSON changed.';
     END IF;
 
