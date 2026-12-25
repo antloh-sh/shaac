@@ -10,7 +10,7 @@ DECLARE
  v_after text;
  v_hist bigint;
 BEGIN
- SELECT definition INTO v_before FROM public.shaac_fixture_baseline;
+ -- FIXTURE-LEVEL ONLY: snapshot of the synthetic 14-argument test double.\n -- This comparison is not evidence that the deployed production function was preserved.\n SELECT definition INTO v_before FROM public.shaac_fixture_baseline;
  IF to_regprocedure('public.upsert_event(uuid,text,date,time without time zone,time without time zone,text,text[],text,integer,boolean,timestamp with time zone,boolean,boolean,text)') IS NULL THEN
    RAISE EXCEPTION '14-argument upsert_event signature missing';
  END IF;
@@ -51,7 +51,7 @@ BEGIN
 
  PERFORM set_config('shaac.test_role','admin',false);
  v_after:=pg_get_functiondef('public.upsert_event(uuid,text,date,time without time zone,time without time zone,text,text[],text,integer,boolean,timestamp with time zone,boolean,boolean,text)'::regprocedure);
- IF v_after IS DISTINCT FROM v_before THEN RAISE EXCEPTION 'Existing 14-argument upsert_event definition changed'; END IF;
+ IF v_after IS DISTINCT FROM v_before THEN RAISE EXCEPTION 'Fixture-level 14-argument upsert_event test-double definition changed'; END IF;
 
  -- Exercise the preserved 14-argument upsert impact safeguards after the
  -- first registration has populated registration_started_at.
@@ -83,7 +83,7 @@ BEGIN
  -- the confirmed RPCs do not set status. A privileged direct UPDATE is outside
  -- this migration's protection and is not attempted here.
  IF position('p_impact_reviewed' in v_after)=0 OR position('p_confirm_impact' in v_after)=0 OR position('p_change_reason' in v_after)=0 THEN
-   RAISE EXCEPTION 'Impact-review safeguards missing after migration';
+   RAISE EXCEPTION 'Fixture test-double impact-review safeguards missing after migration';
  END IF;
 END $test$;
 
