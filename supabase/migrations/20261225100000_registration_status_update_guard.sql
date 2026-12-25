@@ -26,6 +26,9 @@ BEGIN
     ) THEN
         RAISE EXCEPTION 'Stage 2B-2 preflight failed: event_registrations.id/status columns are required.';
     END IF;
+    IF NOT has_schema_privilege(current_user, 'shaac_private', 'USAGE') THEN
+        RAISE EXCEPTION 'Stage 2B-2 preflight failed: migration role needs USAGE on shaac_private.';
+    END IF;
 END
 $preflight$;
 
