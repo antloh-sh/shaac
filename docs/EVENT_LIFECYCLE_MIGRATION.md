@@ -81,6 +81,28 @@ Read-only live inspection has confirmed the deployed 14-argument upsert_event si
 
 The migration deliberately fails if required legacy date/time fields contain NULL values, rather than guessing how to construct an absolute instant.
 
+## Registration status-write inventory and remaining ACL/RLS confirmation
+
+The reviewed registration paths must be considered separately; the lifecycle INSERT trigger is not an UPDATE guard:
+
+- **INSERT:** `public.register_for_event(uuid,text,text,date,text,text,text,text,text)` inserts a new registration after acquiring the event advisory transaction lock and checking event/capacity/duplicate conditions. New registration after cancellation is a new INSERT and is subject to the lifecycle INSERT guard.
+- **Cancellation UPDATE:** `public.cancel_event_registration(uuid,text)` changes an existing registration to `Cancelled` after obtaining the shared event advisory lock and re-reading/locking the registration. It does not insert a row or reactivate a cancelled row.
+- **Participant-detail UPDATE:** `public.update_event_registration(uuid,text,date,text,text,text,text,text)` changes participant detail columns and filters out `Cancelled` rows. The inspected body does not change registration status.
+- **Waitlist-promotion UPDATE:** The available live function inventory did not establish a separately deployed waitlist-promotion function. The `event_registrations` table contains `promoted_by` and `promoted_at` columns, but those columns alone do not prove a promotion routine exists. Any promotion routine must be found by inspecting all deployed function definitions and trigger functions for writes to `event_registrations.status`. Promotion is an UPDATE of an already-active Waitlisted row to Registered; it must preserve the shared per-event lock and capacity serialization used by registration/cancellation. Do not add a broad status UPDATE trigger until the promotion path, lock order, capacity invariant and legitimate state transitions have been analysed.
+- **Other status paths:** Direct SQL by table owners/privileged roles, additional SECURITY DEFINER functions, triggers, background workers and service-role code can potentially update status independently. The three named RPCs do not constitute a complete status-write inventory.
+
+Before approval, obtain read-only confirmation from the exact target project for these specific objects:
+
+1. `pg_get_functiondef()` and full identity/security metadata (arguments, owner, `prosecdef`, `proconfig`, ACL) for the three RPCs above, every other function whose definition references `public.event_registrations` or writes `status`, and every trigger function attached to `public.event_registrations`. Include any waitlist-promotion routine if one exists.
+2. `GRANT`/ACL state for `public.event_registrations` at table and column level, including effective privileges inherited through role membership, for `PUBLIC`, `anon`, `authenticated`, `service_role`, staff/admin roles, and the table owner. Confirm INSERT/UPDATE/DELETE/TRUNCATE and relevant SELECT grants.
+3. `pg_class.relrowsecurity` and `relforcerowsecurity` for `public.event_registrations`, plus every row in `pg_policies` for that table (including command, roles, USING and WITH CHECK expressions). Confirm whether RLS is enabled/forced and whether any policy permits direct status updates.
+4. All triggers on `public.event_registrations`, including internal/non-internal distinction, enabled state, trigger definition and called function body.
+5. Role membership and ownership for the table and status-writing functions, including whether privileged roles can bypass RLS or invoke a path that changes status without the event advisory lock.
+
+The current read-only inspection established the bodies and broad behaviour of the three named RPCs and the known update timestamp trigger. It did **not** conclusively establish the complete effective table/column ACLs, all RLS policies, inherited privileges, or every function/trigger/privileged status-writing path. These are explicit approval blockers, not assumed-safe omissions.
+
+The lifecycle INSERT guard protects only INSERT operations. It does not prevent a privileged UPDATE from changing `status`, including an invalid reactivation or a waitlist promotion. This migration deliberately does not add a broad registration status UPDATE trigger. If the inventory finds an additional status-writing path, design and review a targeted control that preserves the established per-event lock order and legitimate promotion semantics before changing the migration.
+
 ## Migration-history adoption
 
 Because the project has manually maintained database objects, do not infer that adding a file under `supabase/migrations/` makes the existing production database migration-aware. The owner must first reconcile the deployed schema with Supabase CLI migration history (for example, using a reviewed baseline procedure in a separate change). Do not mark this migration applied or run it against production as part of this commit.
