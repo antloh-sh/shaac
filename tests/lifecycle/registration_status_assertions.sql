@@ -93,8 +93,9 @@ BEGIN
     EXCEPTION WHEN OTHERS THEN
         IF SQLERRM='Promotion succeeded while event capacity was full.' THEN RAISE; END IF;
     END;
-    IF (SELECT status FROM public.event_registrations WHERE id=v_p2)<>'Waitlisted' THEN
-        RAISE EXCEPTION 'Capacity rejection changed the waitlisted status.';
+    IF (SELECT status FROM public.event_registrations WHERE id=v_p2)<>'Waitlisted'
+       OR EXISTS (SELECT 1 FROM shaac_private.registration_status_marker WHERE registration_id=v_p2) THEN
+        RAISE EXCEPTION 'Capacity rejection changed status or left an authorisation marker.';
     END IF;
 
     PERFORM set_config('shaac.test_role','staff',false);
@@ -106,8 +107,9 @@ BEGIN
     EXCEPTION WHEN OTHERS THEN
         IF SQLERRM='Non-earliest waitlisted registration was promoted.' THEN RAISE; END IF;
     END;
-    IF (SELECT status FROM public.event_registrations WHERE id=v_p3)<>'Waitlisted' THEN
-        RAISE EXCEPTION 'Rejected non-earliest promotion changed its status.';
+    IF (SELECT status FROM public.event_registrations WHERE id=v_p3)<>'Waitlisted'
+       OR EXISTS (SELECT 1 FROM shaac_private.registration_status_marker WHERE registration_id=v_p3) THEN
+        RAISE EXCEPTION 'Rejected non-earliest promotion changed status or left a marker.';
     END IF;
 
     v_result := public.promote_waitlisted_member(v_p2);
@@ -272,6 +274,10 @@ DECLARE
     v_event uuid;
     v_id uuid;
     v_result jsonb;
+    v_prom_event uuid;
+    v_prom_first uuid;
+    v_prom_id uuid;
+    v_prom_result jsonb;
 BEGIN
     PERFORM set_config('shaac.test_role','admin',false);
     v_event:=public.upsert_event(NULL,'marker rollback event',
@@ -296,7 +302,35 @@ BEGIN
         RAISE EXCEPTION 'Zero-row cancellation left changed state or an authorisation marker.';
     END IF;
 
-    -- Exception after marker consumption must roll back both the status and marker.
+    -- The same zero-row/rollback guarantee applies to promotion.
+    PERFORM set_config('shaac.test_role','admin',true);
+    v_prom_event:=public.upsert_event(NULL,'promotion zero-row event',
+        (now() AT TIME ZONE 'Asia/Singapore')::date+9,'10:00','11:00',
+        'Fixture venue',NULL,NULL,1,false,NULL,false,false,NULL);
+    PERFORM public.publish_event(v_prom_event);
+    PERFORM set_config('shaac.test_role','staff',true);
+    v_result:=public.register_for_event(v_prom_event,'S7777777G','Promotion seat','1980-01-07');
+    v_prom_first:=(v_result->>'id')::uuid;
+    v_result:=public.register_for_event(v_prom_event,'S8888888H','Promotion waitlist','1980-01-08');
+    v_prom_id:=(v_result->>'id')::uuid;
+    PERFORM public.cancel_event_registration(v_prom_first,'Free promotion capacity');
+    PERFORM set_config('shaac.test_role','admin',true);
+    PERFORM set_config('shaac.fixture_fault_reg',v_prom_id::text,true);
+    PERFORM set_config('shaac.fixture_fault_mode','skip',true);
+    BEGIN
+        v_prom_result:=public.promote_waitlisted_member(v_prom_id);
+        RAISE EXCEPTION 'Zero-row promotion unexpectedly succeeded.';
+    EXCEPTION WHEN OTHERS THEN
+        IF SQLERRM='Zero-row promotion unexpectedly succeeded.' THEN RAISE; END IF;
+    END;
+    IF (SELECT status FROM public.event_registrations WHERE id=v_prom_id)<>'Waitlisted'
+       OR EXISTS (SELECT 1 FROM shaac_private.registration_status_marker WHERE registration_id=v_prom_id) THEN
+        RAISE EXCEPTION 'Zero-row promotion left changed state or an authorisation marker.';
+    END IF;
+
+    -- Restore the cancellation row target, then force an exception after its marker is consumed.
+    PERFORM set_config('shaac.test_role','staff',true);
+    PERFORM set_config('shaac.fixture_fault_reg',v_id::text,true);
     PERFORM set_config('shaac.fixture_fault_mode','raise',true);
     BEGIN
         PERFORM public.cancel_event_registration(v_id,'exception rollback test');
