@@ -80,6 +80,11 @@ BEGIN
         IF v_owner IN ('anon','authenticated','service_role') THEN
             RAISE EXCEPTION 'Stage 2B-2 refuses an application role as SECURITY DEFINER RPC owner: %', v_owner;
         END IF;
+        IF pg_has_role('anon', v_owner, 'MEMBER')
+           OR pg_has_role('authenticated', v_owner, 'MEMBER')
+           OR pg_has_role('service_role', v_owner, 'MEMBER') THEN
+            RAISE EXCEPTION 'Stage 2B-2 refuses a marker-writer role inherited by an application role: %', v_owner;
+        END IF;
         EXECUTE format('GRANT USAGE ON SCHEMA shaac_private TO %I', v_owner);
         EXECUTE format('GRANT INSERT ON TABLE shaac_private.registration_status_marker TO %I', v_owner);
     END LOOP;
