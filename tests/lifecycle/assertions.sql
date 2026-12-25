@@ -53,6 +53,32 @@ BEGIN
  v_after:=pg_get_functiondef('public.upsert_event(uuid,text,date,time without time zone,time without time zone,text,text[],text,integer,boolean,timestamp with time zone,boolean,boolean,text)'::regprocedure);
  IF v_after IS DISTINCT FROM v_before THEN RAISE EXCEPTION 'Existing 14-argument upsert_event definition changed'; END IF;
 
+ -- Exercise the preserved 14-argument upsert impact safeguards after the
+ -- first registration has populated registration_started_at.
+ BEGIN
+   PERFORM public.upsert_event(v_event,'fixture event',(now() AT TIME ZONE 'Asia/Singapore')::date+4,
+     '10:00','11:00','Fixture venue',ARRAY['Adults'],NULL,1,false,NULL,false,false,NULL);
+   RAISE EXCEPTION 'Date change without impact review unexpectedly succeeded';
+ EXCEPTION WHEN OTHERS THEN
+   IF SQLERRM='Date change without impact review unexpectedly succeeded' THEN RAISE; END IF;
+ END;
+ BEGIN
+   PERFORM public.upsert_event(v_event,'fixture event',(now() AT TIME ZONE 'Asia/Singapore')::date+4,
+     '10:00','11:00','Fixture venue',ARRAY['Adults'],NULL,1,false,NULL,true,false,NULL);
+   RAISE EXCEPTION 'Date change without explicit confirmation unexpectedly succeeded';
+ EXCEPTION WHEN OTHERS THEN
+   IF SQLERRM='Date change without explicit confirmation unexpectedly succeeded' THEN RAISE; END IF;
+ END;
+ BEGIN
+   PERFORM public.upsert_event(v_event,'fixture event',(now() AT TIME ZONE 'Asia/Singapore')::date+4,
+     '10:00','11:00','Fixture venue',ARRAY['Adults'],NULL,1,false,NULL,true,true,NULL);
+   RAISE EXCEPTION 'Material change without reason unexpectedly succeeded';
+ EXCEPTION WHEN OTHERS THEN
+   IF SQLERRM='Material change without reason unexpectedly succeeded' THEN RAISE; END IF;
+ END;
+ PERFORM public.upsert_event(v_event,'fixture event',(now() AT TIME ZONE 'Asia/Singapore')::date+4,
+   '10:00','11:00','Fixture venue',ARRAY['Adults'],NULL,1,false,NULL,true,true,'approved fixture change');
+
  -- The INSERT guard is not an UPDATE guard: explicitly document and test that
  -- the confirmed RPCs do not set status. A privileged direct UPDATE is outside
  -- this migration's protection and is not attempted here.
