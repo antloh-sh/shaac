@@ -29,6 +29,19 @@ BEGIN
     IF NOT has_schema_privilege(current_user, 'shaac_private', 'USAGE') THEN
         RAISE EXCEPTION 'Stage 2B-2 preflight failed: migration role needs USAGE on shaac_private.';
     END IF;
+    -- CREATE SCHEMA IF NOT EXISTS does not transfer ownership.
+    IF current_user IN ('anon','authenticated','service_role') THEN
+        RAISE EXCEPTION 'Stage 2B-2 preflight failed: application role cannot own shaac_private.';
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_namespace n JOIN pg_roles r ON r.oid=n.nspowner
+                   WHERE n.nspname='shaac_private' AND r.rolname=current_user) THEN
+        RAISE EXCEPTION 'Stage 2B-2 preflight failed: shaac_private must be owned by trusted migration role (%).', current_user;
+    END IF;
+    IF pg_has_role('anon',current_user,'MEMBER')
+       OR pg_has_role('authenticated',current_user,'MEMBER')
+       OR pg_has_role('service_role',current_user,'MEMBER') THEN
+        RAISE EXCEPTION 'Stage 2B-2 preflight failed: application role can inherit schema-owner privileges (%).', current_user;
+    END IF;
 END
 $preflight$;
 
@@ -141,6 +154,48 @@ $function$;
 
 REVOKE ALL ON FUNCTION public.guard_event_registration_status_update()
     FROM PUBLIC, anon, authenticated, service_role;
+
+DO $private_owner_check$
+DECLARE
+    v_schema_owner name;
+    v_table_owner name;
+    v_function_owner name;
+BEGIN
+    SELECT pg_get_userbyid(n.nspowner)::name INTO v_schema_owner
+    FROM pg_namespace n WHERE n.nspname='shaac_private';
+    SELECT pg_get_userbyid(c.relowner)::name INTO v_table_owner
+    FROM pg_class c WHERE c.oid='shaac_private.registration_status_marker'::regclass;
+    SELECT pg_get_userbyid(p.proowner)::name INTO v_function_owner
+    FROM pg_proc p WHERE p.oid='public.guard_event_registration_status_update()'::regprocedure;
+    IF v_schema_owner IS DISTINCT FROM current_user
+       OR v_table_owner IS DISTINCT FROM current_user
+       OR v_function_owner IS DISTINCT FROM current_user THEN
+        RAISE EXCEPTION 'Stage 2B-2 ownership check failed: schema, marker table and trigger function must be owned by trusted migration role (%).', current_user;
+    END IF;
+    IF pg_has_role('anon',v_schema_owner,'MEMBER')
+       OR pg_has_role('authenticated',v_schema_owner,'MEMBER')
+       OR pg_has_role('service_role',v_schema_owner,'MEMBER')
+       OR pg_has_role('anon',v_table_owner,'MEMBER')
+       OR pg_has_role('authenticated',v_table_owner,'MEMBER')
+       OR pg_has_role('service_role',v_table_owner,'MEMBER')
+       OR pg_has_role('anon',v_function_owner,'MEMBER')
+       OR pg_has_role('authenticated',v_function_owner,'MEMBER')
+       OR pg_has_role('service_role',v_function_owner,'MEMBER') THEN
+        RAISE EXCEPTION 'Stage 2B-2 ownership check failed: application role can inherit private object-owner privileges.';
+    END IF;
+    IF has_schema_privilege('anon','shaac_private','USAGE')
+       OR has_schema_privilege('authenticated','shaac_private','USAGE')
+       OR has_schema_privilege('service_role','shaac_private','USAGE')
+       OR has_table_privilege('anon','shaac_private.registration_status_marker','INSERT')
+       OR has_table_privilege('authenticated','shaac_private.registration_status_marker','INSERT')
+       OR has_table_privilege('service_role','shaac_private.registration_status_marker','INSERT')
+       OR has_function_privilege('anon','public.guard_event_registration_status_update()','EXECUTE')
+       OR has_function_privilege('authenticated','public.guard_event_registration_status_update()','EXECUTE')
+       OR has_function_privilege('service_role','public.guard_event_registration_status_update()','EXECUTE') THEN
+        RAISE EXCEPTION 'Stage 2B-2 ownership check failed: application role has direct or inherited marker-object privileges.';
+    END IF;
+END
+$private_owner_check$;
 
 DROP TRIGGER IF EXISTS trg_guard_event_registration_status_update
     ON public.event_registrations;
