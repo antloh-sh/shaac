@@ -100,8 +100,7 @@ Direct privileged SQL or a separately granted table UPDATE can bypass an INSERT-
 ## Validation status
 
 - No PostgreSQL runtime tests were executed in this work session. The revised transition guard, history RPC, append-only controls, fixture, concurrency scripts and Cron preflight have not been executed against PostgreSQL.
-- No migration was applied.
-- No database rows, registration data, audit history, or Cron jobs were read or changed by this implementation.
+- No migration was applied. Read-only schema/catalog inspection was performed separately; no event or registration records, audit history, or Cron jobs were modified.
 - The SQL test plan is in `tests/event_lifecycle_test_plan.md`. It must be run against a disposable PostgreSQL/Supabase-compatible environment after the deployed schema details are verified.
 
 ## Audit trigger attachment and timestamp integrity
