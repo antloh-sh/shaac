@@ -201,7 +201,7 @@ RETURNS trigger
 LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = pg_catalog
-AS $
+AS $$
 DECLARE
     v_legacy_fields_changed boolean := false;
     v_instant_fields_changed boolean := false;
@@ -253,7 +253,7 @@ BEGIN
     END IF;
     RETURN NEW;
 END;
-$;
+$$;
 
 -- PostgreSQL runs same-kind triggers alphabetically. The 00 prefix ensures
 -- timestamp synchronization runs before the lifecycle BEFORE guard when one
