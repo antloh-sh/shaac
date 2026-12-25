@@ -197,7 +197,10 @@ A Supabase Edge Function (`birthday-notifier`) emails the admin a list of **Join
 | `js/residents-import.js` | Residents CSV parsing, confirmation summary and import RPC workflow |
 | `js/init.js` | Shared initialisation and startup wiring |
 | `reports.json` | Report definitions shown in the Activity Reports dropdown |
-| `event_registration.sql` | Re-runnable migration for the Events and Registration module (see below) |
+| `event_registration.sql` | Legacy re-runnable Events and Registration SQL script; not assumed to be the deployed database baseline |
+| `supabase/migrations/` | Forward-only, versioned database migrations (production migration-history baseline must be reconciled before use) |
+| `docs/EVENT_LIFECYCLE_MIGRATION.md` | Stage 2B-1 lifecycle migration scope, safety notes and deployment checklist |
+| `tests/event_lifecycle_test_plan.md` | Stage 2B-1 lifecycle SQL acceptance plan |
 | `tests/` | Automated SQL and simulated-browser checks, with setup notes in `tests/README.md` |
 | `README.md` | This file |
 
