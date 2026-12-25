@@ -406,6 +406,7 @@ SET search_path = public, pg_catalog
 AS $$
 DECLARE
     v_count integer := 0;
+    v_changed integer := 0;
 BEGIN
     -- End-time completion takes precedence over registration-deadline closure.
     PERFORM set_config('app.event_lifecycle_reason',
@@ -440,7 +441,8 @@ BEGIN
     SET lifecycle_status='Closed'
     FROM due
     WHERE e.id=due.id;
-    GET DIAGNOSTICS v_count = v_count + ROW_COUNT;
+    GET DIAGNOSTICS v_changed = ROW_COUNT;
+    v_count := v_count + v_changed;
     RETURN v_count;
 END;
 $$;
