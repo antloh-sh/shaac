@@ -770,7 +770,9 @@ GRANT EXECUTE ON FUNCTION public.get_event_lifecycle_history(uuid,text,integer,i
 DO $cron$
 DECLARE
     v_existing record;
+    v_verified record;
     v_matches integer;
+    v_jobid bigint;
     v_command text := 'select public.process_event_lifecycle();';
 BEGIN
     SELECT count(*) INTO v_matches
@@ -797,8 +799,28 @@ BEGIN
                 v_existing.active, v_existing.username;
         END IF;
         -- Exact active job under the migration execution role: leave untouched.
+        v_jobid := v_existing.jobid;
     ELSE
-        PERFORM cron.schedule('shaac-event-lifecycle-5min', '*/5 * * * *', v_command);
+        v_jobid := cron.schedule('shaac-event-lifecycle-5min', '*/5 * * * *', v_command);
+    END IF;
+
+    -- Verify the postcondition for both the untouched-existing and newly-created
+    -- paths. A bad/missing row aborts this transaction, rolling back the migration.
+    SELECT jobid, jobname, schedule, command, active, username
+      INTO v_verified
+    FROM cron.job
+    WHERE jobid = v_jobid
+      AND jobname = 'shaac-event-lifecycle-5min';
+
+    IF NOT FOUND
+       OR v_verified.jobname IS DISTINCT FROM 'shaac-event-lifecycle-5min'
+       OR v_verified.schedule IS DISTINCT FROM '*/5 * * * *'
+       OR btrim(v_verified.command) IS DISTINCT FROM v_command
+       OR v_verified.active IS DISTINCT FROM true
+       OR v_verified.username IS DISTINCT FROM current_user THEN
+        RAISE EXCEPTION
+            'Cron postcondition failed for shaac-event-lifecycle-5min (expected schedule */5 * * * *, command %, active=true, username=%). Migration transaction will roll back.',
+            v_command, current_user;
     END IF;
 END
 $cron$;
