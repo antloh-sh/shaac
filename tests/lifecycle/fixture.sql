@@ -1,0 +1,193 @@
+-- Local-only schema-contract fixture. Synthetic data and identities only.
+-- This is NOT a production dump; function bodies are test doubles matching the inspected contract.
+DO $roles$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='anon') THEN CREATE ROLE anon NOLOGIN; END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='authenticated') THEN CREATE ROLE authenticated NOLOGIN; END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='service_role') THEN CREATE ROLE service_role NOLOGIN; END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='shaac_test_admin') THEN CREATE ROLE shaac_test_admin NOLOGIN; END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='shaac_test_staff') THEN CREATE ROLE shaac_test_staff NOLOGIN; END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='shaac_test_unauthorised') THEN CREATE ROLE shaac_test_unauthorised NOLOGIN; END IF;
+END $roles$;
+
+CREATE SCHEMA auth;
+CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$
+  SELECT NULLIF(current_setting('request.jwt.claim.sub', true),'')::uuid
+$$;
+
+CREATE SCHEMA cron;
+CREATE TABLE cron.job (
+  jobid bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  jobname text UNIQUE,
+  schedule text NOT NULL,
+  command text NOT NULL,
+  username name NOT NULL,
+  active boolean NOT NULL DEFAULT true
+);
+CREATE FUNCTION cron.schedule(text,text,text) RETURNS bigint
+LANGUAGE plpgsql SECURITY DEFINER AS $$
+DECLARE v_id bigint;
+BEGIN
+  INSERT INTO cron.job(jobname,schedule,command,username,active)
+  VALUES ($1,$2,$3,current_user,true) RETURNING jobid INTO v_id;
+  RETURN v_id;
+END $$;
+
+CREATE TABLE public.aac_events (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  description text NOT NULL,
+  event_date date NOT NULL,
+  start_time time NOT NULL,
+  end_time time NOT NULL,
+  venue text NOT NULL,
+  suitable_for text[],
+  note text,
+  max_capacity integer NOT NULL DEFAULT 999 CHECK(max_capacity >= 1),
+  in_boundary_only boolean NOT NULL DEFAULT false,
+  registration_closes_at timestamptz,
+  is_deleted boolean NOT NULL DEFAULT false,
+  registration_started_at timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT aac_events_time_order CHECK(end_time > start_time)
+);
+
+CREATE TABLE public.event_registrations (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  event_id uuid NOT NULL REFERENCES public.aac_events(id) ON DELETE RESTRICT,
+  nric text NOT NULL,
+  fullname text NOT NULL,
+  dateofbirth date NOT NULL,
+  gender text,
+  contactnumber text,
+  postalcode text,
+  dietaryrequirement text NOT NULL DEFAULT 'Regular',
+  comments text,
+  status text NOT NULL CHECK(status IN ('Registered','Waitlisted','Cancelled')),
+  cancellation_reason text,
+  outside_boundary boolean NOT NULL DEFAULT false,
+  membershipstatus text,
+  householdid text,
+  registered_by uuid,
+  cancelled_by uuid,
+  promoted_by uuid,
+  promoted_at timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT event_reg_cancel_reason CHECK(status <> 'Cancelled' OR NULLIF(btrim(cancellation_reason),'') IS NOT NULL),
+  CONSTRAINT event_reg_dietary CHECK(dietaryrequirement IN ('Regular','Halal','Vegetarian','Others')),
+  CONSTRAINT event_reg_nric_format CHECK(nric ~ '^[STFGM][0-9]{7}[A-Z]$')
+);
+CREATE UNIQUE INDEX event_registrations_active_unique
+  ON public.event_registrations(event_id,nric) WHERE status <> 'Cancelled';
+CREATE INDEX idx_event_reg_event_status ON public.event_registrations(event_id,status,created_at);
+
+CREATE FUNCTION public.is_admin() RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog AS $$
+  SELECT current_setting('shaac.test_role',true)='admin'
+$$;
+CREATE FUNCTION public.is_staff_or_admin() RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog AS $$
+  SELECT current_setting('shaac.test_role',true) IN ('admin','staff')
+$$;
+CREATE FUNCTION public.events_set_updated_at() RETURNS trigger
+LANGUAGE plpgsql AS $$ BEGIN NEW.updated_at=clock_timestamp(); RETURN NEW; END $$;
+CREATE TRIGGER trg_events_updated_at BEFORE UPDATE ON public.aac_events
+FOR EACH ROW EXECUTE FUNCTION public.events_set_updated_at();
+CREATE TRIGGER trg_event_reg_updated_at BEFORE UPDATE ON public.event_registrations
+FOR EACH ROW EXECUTE FUNCTION public.events_set_updated_at();
+
+-- Contract-compatible 14-argument baseline stub. The real deployed body is richer.
+CREATE FUNCTION public.upsert_event(
+ p_id uuid, p_description text, p_event_date date, p_start_time time, p_end_time time,
+ p_venue text, p_suitable_for text[], p_note text,
+ p_max_capacity integer DEFAULT 999, p_in_boundary_only boolean DEFAULT false,
+ p_registration_closes_at timestamptz DEFAULT NULL,
+ p_impact_reviewed boolean DEFAULT false, p_confirm_impact boolean DEFAULT false,
+ p_change_reason text DEFAULT NULL
+) RETURNS uuid LANGUAGE plpgsql SECURITY DEFINER SET search_path=public,pg_catalog AS $$
+DECLARE v_id uuid; v_started timestamptz;
+BEGIN
+ IF NOT public.is_admin() THEN RAISE EXCEPTION 'Access denied: admin role required'; END IF;
+ IF p_id IS NULL THEN
+   INSERT INTO public.aac_events(description,event_date,start_time,end_time,venue,suitable_for,note,
+     max_capacity,in_boundary_only,registration_closes_at)
+   VALUES(p_description,p_event_date,p_start_time,p_end_time,p_venue,p_suitable_for,p_note,
+     coalesce(p_max_capacity,999),coalesce(p_in_boundary_only,false),p_registration_closes_at)
+   RETURNING id INTO v_id;
+ ELSE
+   SELECT registration_started_at INTO v_started FROM public.aac_events WHERE id=p_id FOR UPDATE;
+   IF NOT FOUND THEN RAISE EXCEPTION 'Event not found'; END IF;
+   IF v_started IS NOT NULL AND
+      (p_event_date IS DISTINCT FROM (SELECT event_date FROM public.aac_events WHERE id=p_id)
+       OR p_start_time IS DISTINCT FROM (SELECT start_time FROM public.aac_events WHERE id=p_id)
+       OR p_end_time IS DISTINCT FROM (SELECT end_time FROM public.aac_events WHERE id=p_id)
+       OR p_registration_closes_at IS DISTINCT FROM (SELECT registration_closes_at FROM public.aac_events WHERE id=p_id)) THEN
+     IF NOT p_impact_reviewed THEN RAISE EXCEPTION 'Impact review required'; END IF;
+     IF (p_event_date IS DISTINCT FROM (SELECT event_date FROM public.aac_events WHERE id=p_id)
+       OR p_start_time IS DISTINCT FROM (SELECT start_time FROM public.aac_events WHERE id=p_id)
+       OR p_end_time IS DISTINCT FROM (SELECT end_time FROM public.aac_events WHERE id=p_id)
+       OR p_venue IS DISTINCT FROM (SELECT venue FROM public.aac_events WHERE id=p_id))
+       AND NOT p_confirm_impact THEN RAISE EXCEPTION 'Impact confirmation required'; END IF;
+     IF NULLIF(btrim(p_change_reason),'') IS NULL THEN RAISE EXCEPTION 'Change reason required'; END IF;
+   END IF;
+   UPDATE public.aac_events SET description=p_description,event_date=p_event_date,
+     start_time=p_start_time,end_time=p_end_time,venue=p_venue,suitable_for=p_suitable_for,
+     note=p_note,max_capacity=p_max_capacity,in_boundary_only=p_in_boundary_only,
+     registration_closes_at=p_registration_closes_at WHERE id=p_id;
+   v_id:=p_id;
+ END IF;
+ RETURN v_id;
+END $$;
+
+-- Behaviour-compatible test doubles for the inspected deployed RPC signatures.
+CREATE FUNCTION public.register_for_event(
+ p_event_id uuid,p_nric text,p_fullname text,p_dateofbirth date,
+ p_gender text DEFAULT NULL,p_contactnumber text DEFAULT NULL,p_postalcode text DEFAULT NULL,
+ p_dietaryrequirement text DEFAULT 'Regular',p_comments text DEFAULT NULL
+) RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=public,pg_catalog AS $$
+DECLARE v_cap int; v_reg int; v_wait int; v_status text; v_id uuid;
+BEGIN
+ IF NOT public.is_staff_or_admin() THEN RAISE EXCEPTION 'Access denied'; END IF;
+ PERFORM pg_advisory_xact_lock(hashtextextended('event_registration:'||p_event_id::text,0));
+ SELECT max_capacity INTO v_cap FROM public.aac_events WHERE id=p_event_id AND NOT is_deleted;
+ IF NOT FOUND THEN RAISE EXCEPTION 'EVENT_NOT_FOUND'; END IF;
+ IF EXISTS(SELECT 1 FROM public.event_registrations WHERE event_id=p_event_id AND nric=upper(p_nric) AND status<>'Cancelled') THEN
+   RAISE EXCEPTION 'DUPLICATE_REGISTRATION';
+ END IF;
+ SELECT count(*) FILTER(WHERE status='Registered'),count(*) FILTER(WHERE status='Waitlisted')
+ INTO v_reg,v_wait FROM public.event_registrations WHERE event_id=p_event_id;
+ v_status:=CASE WHEN v_cap<999 AND (v_reg>=v_cap OR v_wait>0) THEN 'Waitlisted' ELSE 'Registered' END;
+ INSERT INTO public.event_registrations(event_id,nric,fullname,dateofbirth,dietaryrequirement,status,registered_by)
+ VALUES(p_event_id,upper(p_nric),p_fullname,p_dateofbirth,coalesce(p_dietaryrequirement,'Regular'),v_status,auth.uid())
+ RETURNING id INTO v_id;
+ UPDATE public.aac_events SET registration_started_at=coalesce(registration_started_at,clock_timestamp()) WHERE id=p_event_id;
+ RETURN jsonb_build_object('id',v_id,'status',v_status);
+END $$;
+
+CREATE FUNCTION public.cancel_event_registration(p_reg_id uuid,p_reason text)
+RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path=public,pg_catalog AS $$
+DECLARE v_event uuid;
+BEGIN
+ IF NOT public.is_staff_or_admin() THEN RAISE EXCEPTION 'Access denied'; END IF;
+ SELECT event_id INTO v_event FROM public.event_registrations WHERE id=p_reg_id;
+ PERFORM pg_advisory_xact_lock(hashtextextended('event_registration:'||v_event::text,0));
+ UPDATE public.event_registrations SET status='Cancelled',cancellation_reason=p_reason,cancelled_by=auth.uid()
+ WHERE id=p_reg_id AND status<>'Cancelled';
+ IF NOT FOUND THEN RAISE EXCEPTION 'Registration not found or already cancelled'; END IF;
+END $$;
+
+CREATE FUNCTION public.update_event_registration(
+ p_reg_id uuid,p_fullname text,p_dateofbirth date,p_gender text,p_contactnumber text,
+ p_postalcode text,p_dietaryrequirement text,p_comments text
+) RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path=public,pg_catalog AS $$
+BEGIN
+ IF NOT public.is_staff_or_admin() THEN RAISE EXCEPTION 'Access denied'; END IF;
+ UPDATE public.event_registrations SET fullname=p_fullname,dateofbirth=p_dateofbirth,
+   gender=p_gender,contactnumber=p_contactnumber,postalcode=p_postalcode,
+   dietaryrequirement=p_dietaryrequirement,comments=p_comments
+ WHERE id=p_reg_id AND status<>'Cancelled';
+ IF NOT FOUND THEN RAISE EXCEPTION 'Registration not found or already cancelled'; END IF;
+END $$;
+
+CREATE TABLE public.shaac_fixture_baseline AS
+SELECT pg_get_functiondef('public.upsert_event(uuid,text,date,time without time zone,time without time zone,text,text[],text,integer,boolean,timestamp with time zone,boolean,boolean,text)'::regprocedure) AS definition;
