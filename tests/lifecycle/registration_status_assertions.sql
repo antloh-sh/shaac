@@ -256,15 +256,20 @@ BEFORE UPDATE OF status ON public.event_registrations
 FOR EACH ROW EXECUTE FUNCTION public.fixture_registration_update_fault();
 
 CREATE OR REPLACE FUNCTION public.fixture_registration_nested_status_update()
-RETURNS trigger LANGUAGE plpgsql AS $$
+RETURNS trigger LANGUAGE plpgsql AS $
+DECLARE
+    v_nested_id uuid;
 BEGIN
     IF NEW.status='Cancelled'
        AND NEW.id::text=current_setting('shaac.fixture_fault_reg',true)
        AND current_setting('shaac.fixture_fault_mode',true)='nested' THEN
-        UPDATE public.event_registrations SET status='Waitlisted' WHERE id=NEW.id;
+        v_nested_id:=current_setting('shaac.fixture_nested_target_reg',true)::uuid;
+        -- The outer marker is for A; this otherwise-permitted transition targets B.
+        UPDATE public.event_registrations SET status='Cancelled'
+        WHERE id=v_nested_id AND status='Registered';
     END IF;
     RETURN NULL;
-END $$;
+END $;
 CREATE TRIGGER fixture_registration_nested_status_update
 AFTER UPDATE OF status ON public.event_registrations
 FOR EACH ROW EXECUTE FUNCTION public.fixture_registration_nested_status_update();
@@ -273,6 +278,7 @@ DO $marker_rollback$
 DECLARE
     v_event uuid;
     v_id uuid;
+    v_nested_id uuid;
     v_result jsonb;
     v_prom_event uuid;
     v_prom_first uuid;
@@ -285,8 +291,14 @@ BEGIN
         'Fixture venue',NULL,NULL,2,false,NULL,false,false,NULL);
     PERFORM public.publish_event(v_event);
     PERFORM set_config('shaac.test_role','staff',false);
-    v_result:=public.register_for_event(v_event,'S6666666F','Rollback resident','1980-01-06');
+    v_result:=public.register_for_event(v_event,'S6666666F','Rollback resident A','1980-01-06');
     v_id:=(v_result->>'id')::uuid;
+    v_result:=public.register_for_event(v_event,'S9999999J','Rollback resident B','1980-01-09');
+    v_nested_id:=(v_result->>'id')::uuid;
+    IF (SELECT status FROM public.event_registrations WHERE id=v_id)<>'Registered'
+       OR (SELECT status FROM public.event_registrations WHERE id=v_nested_id)<>'Registered' THEN
+        RAISE EXCEPTION 'Nested fixture requires both registrations to start Registered.';
+    END IF;
 
     -- Zero-row update path.
     PERFORM set_config('shaac.fixture_fault_reg',v_id::text,true);
@@ -343,17 +355,21 @@ BEGIN
         RAISE EXCEPTION 'Exception rollback left changed state or an authorisation marker.';
     END IF;
 
-    -- A nested status UPDATE has no second marker and must abort the outer RPC.
+    -- A's marker is consumed before the AFTER trigger attempts the otherwise
+    -- permitted Registered -> Cancelled transition on different registration B.
+    -- B has no marker, so rejection must roll back A and leave both rows unchanged.
     PERFORM set_config('shaac.fixture_fault_mode','nested',true);
+    PERFORM set_config('shaac.fixture_nested_target_reg',v_nested_id::text,true);
     BEGIN
-        PERFORM public.cancel_event_registration(v_id,'nested update test');
-        RAISE EXCEPTION 'Nested unauthorised status update unexpectedly succeeded.';
+        PERFORM public.cancel_event_registration(v_id,'nested update isolation test');
+        RAISE EXCEPTION 'Nested update on a different registration unexpectedly succeeded.';
     EXCEPTION WHEN OTHERS THEN
-        IF SQLERRM='Nested unauthorised status update unexpectedly succeeded.' THEN RAISE; END IF;
+        IF SQLERRM='Nested update on a different registration unexpectedly succeeded.' THEN RAISE; END IF;
     END;
     IF (SELECT status FROM public.event_registrations WHERE id=v_id)<>'Registered'
-       OR EXISTS (SELECT 1 FROM shaac_private.registration_status_marker WHERE registration_id=v_id) THEN
-        RAISE EXCEPTION 'Nested-update rejection left changed state or an authorisation marker.';
+       OR (SELECT status FROM public.event_registrations WHERE id=v_nested_id)<>'Registered'
+       OR EXISTS (SELECT 1 FROM shaac_private.registration_status_marker WHERE registration_id IN (v_id,v_nested_id)) THEN
+        RAISE EXCEPTION 'Nested marker isolation did not roll back both registrations and all markers.';
     END IF;
 END;
 $marker_rollback$;
