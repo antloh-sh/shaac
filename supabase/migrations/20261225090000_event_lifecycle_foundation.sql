@@ -17,6 +17,9 @@ BEGIN
     IF to_regprocedure('public.is_admin()') IS NULL THEN
         RAISE EXCEPTION 'Stage 2B-1 preflight failed: public.is_admin() is missing.';
     END IF;
+    IF to_regprocedure('public.is_staff_or_admin()') IS NULL THEN
+        RAISE EXCEPTION 'Stage 2B-1 preflight failed: public.is_staff_or_admin() is missing.';
+    END IF;
     IF to_regprocedure('auth.uid()') IS NULL THEN
         RAISE EXCEPTION 'Stage 2B-1 preflight failed: auth.uid() is missing.';
     END IF;
@@ -190,6 +193,8 @@ REVOKE ALL ON TABLE shaac_private.event_lifecycle_context FROM PUBLIC, anon, aut
 ALTER TABLE public.event_lifecycle_history ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON TABLE public.event_lifecycle_history FROM PUBLIC, anon, authenticated, service_role;
 REVOKE ALL ON SEQUENCE public.event_lifecycle_history_id_seq FROM PUBLIC, anon, authenticated, service_role;
+-- No broad ALTER DEFAULT PRIVILEGES change is made: that would alter unrelated
+-- future public tables. This table and its identity sequence are explicitly ACL-locked.
 
 CREATE OR REPLACE FUNCTION public.sync_aac_event_instants()
 RETURNS trigger
@@ -282,6 +287,12 @@ DECLARE
     v_now timestamptz := clock_timestamp();
 BEGIN
     IF TG_OP='INSERT' THEN
+        IF NEW.lifecycle_status IS NULL THEN
+            NEW.lifecycle_status := 'Draft';
+        END IF;
+        IF NEW.registration_deadline_override IS NULL THEN
+            NEW.registration_deadline_override := false;
+        END IF;
         IF NEW.lifecycle_status IS DISTINCT FROM 'Draft'
            OR auth.uid() IS NULL
            OR NOT COALESCE(public.is_admin(), false) THEN
