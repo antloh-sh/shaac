@@ -72,6 +72,12 @@ DO $owners$
 DECLARE
     v_owner name;
 BEGIN
+    IF pg_has_role('anon', current_user, 'MEMBER')
+       OR pg_has_role('authenticated', current_user, 'MEMBER')
+       OR pg_has_role('service_role', current_user, 'MEMBER') THEN
+        RAISE EXCEPTION 'Stage 2B-2 refuses an application role that inherits the marker-table owner role.';
+    END IF;
+
     FOR v_owner IN
         SELECT DISTINCT pg_get_userbyid(p.proowner)::name
         FROM pg_proc p
