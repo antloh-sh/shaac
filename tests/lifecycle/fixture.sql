@@ -22,7 +22,10 @@ CREATE TABLE cron.job (
   schedule text NOT NULL,
   command text NOT NULL,
   username name NOT NULL,
-  active boolean NOT NULL DEFAULT true
+  active boolean NOT NULL DEFAULT true,
+  database name NOT NULL DEFAULT current_database(),
+  nodename text NOT NULL DEFAULT 'localhost',
+  nodeport integer NOT NULL DEFAULT 5432
 );
 INSERT INTO cron.job(jobname,schedule,command,username,active)
 VALUES ('fixture-existing-inactive','0 1 * * 1','select 1;',current_user,false),
