@@ -37,6 +37,58 @@ This is a reproducible acceptance plan, not a claim that the tests have passed. 
 | 21 | Concurrent registration at final capacity / duplicate resident | Existing advisory-lock, unique and waitlist protections still hold |
 | 22 | Run scheduler repeatedly with no due transitions | Second run changes zero rows and adds zero audit rows |
 | 23 | Snapshot `cron.job` before and after migration | Every pre-existing job row is unchanged; only the new named job may be added |
+| 24 | Admin directly updates Draft → Open without lifecycle RPC | Rejected by BEFORE transition guard; status and audit unchanged |
+| 25 | Admin directly updates Open → Cancelled without reason/marker | Rejected; no status change or audit row |
+| 26 | Admin directly updates Cancelled → Open or Completed → Open | Rejected |
+| 27 | Staff directly updates lifecycle status or override | Rejected |
+| 28 | Staff calls history RPC with event filter, search and pagination | Allowed; only matching lifecycle history returned |
+| 29 | Administrator calls history RPC | Allowed; matching history returned |
+| 30 | Anonymous or user with no staff/admin role calls history RPC | Rejected |
+| 31 | Authenticated staff/admin attempts SELECT directly on audit table | Denied by ACL/RLS |
+| 32 | Authenticated or service_role attempts UPDATE, DELETE or TRUNCATE on audit table | Denied by ACL and append-only triggers; no audit row changes |
+| 33 | Admin publishes/cancels via authorised RPC | Audit actor_type=administrator, actor_user_id equals auth.uid(), reason present |
+| 34 | Scheduler processes due transition with auth.uid() NULL | Audit actor_type=scheduler, actor_user_id NULL, scheduler reason present |
+| 35 | Non-scheduler transaction with auth.uid() NULL directly updates lifecycle status | Rejected; must not be attributed as scheduler |
+
+## Security and attribution assertions
+
+Run these assertions as the named test roles against synthetic rows.
+
+**Direct-update bypass attempts (as admin):**
+
+```sql
+-- No marker is created by a caller's direct UPDATE. Each statement must fail.
+UPDATE public.aac_events SET lifecycle_status='Open' WHERE id=:draft_id;
+UPDATE public.aac_events SET lifecycle_status='Cancelled' WHERE id=:open_id;
+UPDATE public.aac_events SET lifecycle_status='Open' WHERE id=:cancelled_id;
+```
+
+After each failed statement, assert the original status and lifecycle-history row count are unchanged. Repeat as staff; all direct status/override updates must fail.
+
+**History retrieval:**
+
+```sql
+SELECT * FROM public.get_event_lifecycle_history(:event_id, 'published', 25, 0);
+SELECT * FROM public.get_event_lifecycle_history(NULL, NULL, 50, 0);
+```
+
+Run as staff and admin (success), then anon and an authenticated user with no staff/admin role (failure). Check event filtering, case-insensitive text search, ordering and page boundaries.
+
+**Append-only protection:**
+
+```sql
+UPDATE public.event_lifecycle_history SET reason='tampered' WHERE id=:history_id;
+DELETE FROM public.event_lifecycle_history WHERE id=:history_id;
+TRUNCATE public.event_lifecycle_history;
+```
+
+Each must fail for authenticated staff/admin and for `service_role`. Confirm table ACLs and identity-sequence ACLs do not grant direct access, RLS is enabled, and no application policy grants access.
+
+**Actor attribution:**
+
+- Invoke publish/cancel as an authenticated admin and verify `actor_type='administrator'`, `actor_user_id=auth.uid()`, and the supplied/generated reason.
+- Run the scheduler under the configured Cron execution role with no JWT subject and verify `actor_type='scheduler'` and `actor_user_id IS NULL`.
+- Set `auth.uid()` to NULL in a non-scheduler session and attempt a direct lifecycle UPDATE; it must fail and create no history row. A NULL UID alone must never produce scheduler attribution.
 
 ## Suggested assertions
 
@@ -71,3 +123,5 @@ For Cron preservation, snapshot all existing `cron.job` columns (excluding any v
 - The supplied review does not include current deployed RPC bodies or full DDL. The tests must use an approved schema-only export to validate compatibility.
 - The existing frontend has not been modified. The new lifecycle RPCs are database APIs; exposing publish/close/reopen/cancel controls in the portal is a separate frontend task.
 - The migration's registration guard protects INSERT paths. Verify the deployed registration workflow does not use a different write path.
+- Verify the deployed `is_staff_or_admin()` role helper is the intended existing staff/admin authorization source for history retrieval.
+- Verify the Cron job execution role owns or can execute the restricted scheduler SECURITY DEFINER function; application roles, including `service_role`, must not receive scheduler-function EXECUTE.
