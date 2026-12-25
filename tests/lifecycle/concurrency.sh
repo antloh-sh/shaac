@@ -6,7 +6,7 @@ case "$URL" in postgresql://*@localhost/*|postgresql://*@127.0.0.1/*) ;; *) echo
 DB="${URL%%\?*}"; DB="${DB##*/}"
 case "$DB" in shaac_lifecycle_test_*) ;; *) echo "Database name must begin shaac_lifecycle_test_" >&2; exit 2;; esac
 EVENT=22222222-2222-4222-8222-222222222222
-psql "$URL" -v ON_ERROR_STOP=1 -c "select set_config('shaac.test_role','admin',false),set_config('request.jwt.claim.sub','11111111-1111-4111-8111-111111111111',false); select public.upsert_event('$EVENT','capacity race',(now() at time zone 'Asia/Singapore')::date+4,'10:00','11:00','Fixture venue',null,null,1,false,null,false,false,null); select public.publish_event('$EVENT');"
+psql "$URL" -v ON_ERROR_STOP=1 -c "select set_config('shaac.test_role','admin',false),set_config('request.jwt.claim.sub','11111111-1111-4111-8111-111111111111',false); insert into public.aac_events(id,description,event_date,start_time,end_time,venue,max_capacity) values ('$EVENT','capacity race',(now() at time zone 'Asia/Singapore')::date+4,'10:00','11:00','Fixture venue',1); select public.publish_event('$EVENT');"
 (psql "$URL" -v ON_ERROR_STOP=1 -c "select set_config('shaac.test_role','staff',false); select public.register_for_event('$EVENT','S1234567D','Concurrent A','1980-01-01');" >/tmp/shaac-reg-a.log 2>&1) &
 P1=$!
 (psql "$URL" -v ON_ERROR_STOP=1 -c "select set_config('shaac.test_role','staff',false); select public.register_for_event('$EVENT','S7654321A','Concurrent B','1980-01-01');" >/tmp/shaac-reg-b.log 2>&1) &
