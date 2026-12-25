@@ -36,7 +36,11 @@ It updates no rows in `event_registrations`. Legacy `event_date`, `start_time`, 
 - Registration inserts are rejected unless the event exists, is not soft-deleted, is Open, has not ended, and is before its registration deadline unless the reopening override is active. Existing RPC logic still owns duplicate, advisory-lock, capacity/waitlist and resident snapshot handling.
 - Only Draft events can be soft-deleted; no hard deletes are introduced.
 - Scheduler completes Open/Closed events at end time before considering deadline closure. It leaves Draft/Cancelled unchanged and skips deadline closure while the override is active.
-- Status changes are audited once by an AFTER trigger. Repeated scheduler calls do not create repeated history because no-op status updates are excluded.
+- Every status/override transition is checked by a BEFORE trigger. Direct table updates without a private, transaction-scoped authority marker are rejected, even for administrators. The marker is inserted only by the SECURITY DEFINER administrator transition RPCs or the restricted scheduler function, and is consumed by the AFTER audit trigger.
+- Administrator markers carry the authenticated administrator UUID and a reason. Scheduler markers are explicit, transaction-scoped entries with actor type `scheduler` and a NULL user UUID; a NULL `auth.uid()` alone is never interpreted as scheduler authority.
+- Status changes are audited once by an AFTER trigger. The marker is removed in the same transaction after audit insertion, so failed transitions roll back both the event update and audit record.
+- Lifecycle history is readable through `get_event_lifecycle_history(uuid,text,integer,integer)` by authenticated staff and administrators (role checked with the existing `is_staff_or_admin()`). It supports optional event ID and text search, with a 1–100 row page size and non-negative offset. Direct table reads remain revoked.
+- `event_lifecycle_history` has RLS enabled with no application policies, explicit table/identity-sequence ACL revocations including `service_role`, and BEFORE UPDATE/DELETE/TRUNCATE rejection triggers. The migration does not change broad default privileges in the public schema, avoiding collateral changes to unrelated future tables. Internal trigger writes run through SECURITY DEFINER ownership.
 
 ## Cron safety
 
@@ -48,12 +52,12 @@ The supplied review provided deployed column facts and function names, but did n
 
 - Confirm `aac_events.id` is UUID and that `event_registrations.event_id` references it.
 - Confirm the exact deployed `aac_events` legacy column types and the `event_registrations(event_id,status)` columns.
-- Confirm `public.is_admin()` and `auth.uid()` are callable in the deployed project and behave as expected under authenticated admin, staff, and cron execution contexts.
+- Confirm `public.is_admin()`, `public.is_staff_or_admin()` and `auth.uid()` are callable in the deployed project and behave as expected under authenticated admin, staff, and cron execution contexts. Confirm the lifecycle migration's SECURITY DEFINER owner can write the audit table under its RLS/ACL configuration.
 - Confirm the legacy event upsert writes `event_date`, `start_time`, and `end_time` consistently and that its trigger interactions do not conflict with the new instant-sync trigger.
 - Confirm the current `register_for_event` function inserts into `event_registrations` (the trigger guard is designed to protect that path) and no alternate registration path bypasses inserts.
 - Confirm no existing trigger name collision has an unrelated purpose; the migration replaces only its own specifically named triggers.
 - Confirm `pg_cron` is enabled and the job name `shaac-event-lifecycle-5min` is available. The migration aborts on a conflicting job and does not modify it.
-- Confirm the project owner's current `event_change_history` schema is retained and remains operational; this migration does not modify it.
+- Confirm the project owner's current `event_change_history` schema is retained and remains operational; this migration does not modify it. Confirm `service_role` has no inherited/direct ACL on the new lifecycle history table or identity sequence.
 
 The migration deliberately fails if required legacy date/time fields contain NULL values, rather than guessing how to construct an absolute instant.
 
@@ -63,7 +67,7 @@ Because the project has manually maintained database objects, do not infer that 
 
 ## Validation status
 
-- Static review only; no live Supabase SQL was executed.
+- Static review only; no live Supabase SQL was executed. The revised transition guard, history RPC and append-only controls have not yet been executed against PostgreSQL.
 - No migration was applied.
 - No database rows, registration data, audit history, or Cron jobs were read or changed by this implementation.
 - The SQL test plan is in `tests/event_lifecycle_test_plan.md`. It must be run against a disposable PostgreSQL/Supabase-compatible environment after the deployed schema details are verified.
