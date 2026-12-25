@@ -2,7 +2,14 @@
 
 This is a reproducible acceptance plan, not a claim that the tests have passed. Run only against a disposable Supabase-compatible PostgreSQL database with synthetic events and registrations. Do not use resident data.
 
-## Verification categories\n\n- **Automated in the current fixture:** only the subset explicitly enumerated in `tests/lifecycle/README.md`; these are assertions against synthetic schema objects and test-double RPCs, not production evidence. The upsert before/after comparison is fixture-level only.\n- **Documented but not automated:** acceptance scenarios in this plan that have no corresponding assertion/script, including remaining deadline/override branches, full transition/soft-delete matrix, history search/pagination and complete scheduler cases.\n- **Requires actual deployed-schema inspection:** exact function definitions for every registration status-writing path; table/column ACLs, inherited grants, RLS flags and policies; triggers; and pre/post read-only snapshots of the deployed 14-argument `upsert_event` definition and security metadata.\n- **Requires a real PostgreSQL/pg_cron runtime:** migration execution, transaction rollback, actual scheduler job ownership and execution, and all separate-session races. A mock Cron table is not evidence of real pg_cron behaviour. No such runtime test is claimed as passed.\n\n## Preconditions and local execution package
+## Verification categories
+
+- **Automated in the current fixture:** only the subset explicitly enumerated in `tests/lifecycle/README.md`; these are assertions against synthetic schema objects and test-double RPCs, not production evidence. The upsert before/after comparison is fixture-level only.
+- **Documented but not automated:** acceptance scenarios in this plan that have no corresponding assertion/script, including remaining deadline/override branches, full transition/soft-delete matrix, history search/pagination and complete scheduler cases.
+- **Requires actual deployed-schema inspection:** exact function definitions for every registration status-writing path; table/column ACLs, inherited grants, RLS flags and policies; triggers; and pre/post read-only snapshots of the deployed 14-argument `upsert_event` definition and security metadata.
+- **Requires a real PostgreSQL/pg_cron runtime:** migration execution, transaction rollback, actual scheduler job ownership and execution, and all separate-session races. A mock Cron table is not evidence of real pg_cron behaviour. No such runtime test is claimed as passed.
+
+## Preconditions and local execution package
 
 A starter executable package is provided in tests/lifecycle/README.md. It contains fixture/setup SQL, assertions, teardown SQL, a runner, separate-session concurrency scripts and negative Cron preflight cases. It uses a local schema-contract fixture with synthetic data; it is not a complete dump of the deployed database and does not yet automate every acceptance row. The README identifies the automated subset and remaining manual/automated work.
 
