@@ -18,6 +18,7 @@ The local PostgreSQL server must support PL/pgSQL and pgcrypto/gen_random_uuid. 
 
 - fixture.sql: schema-contract fixture using the inspected deployed event/registration column and function signatures, synthetic role helpers and a test-only 14-argument upsert_event baseline.
 - assertions.sql: checks event INSERT audit, lifecycle publication, registration INSERT guard, duplicate prevention, cancellation, re-registration after cancellation, detail update, Cron job properties and unchanged 14-argument upsert function definition.
+- advanced_assertions.sql: forces an audit failure to verify transaction rollback and marker cleanup; checks timestamp synchronization/rejection, scheduler completion and attribution, scheduler EXECUTE permissions and preservation of pre-existing synthetic Cron rows.
 - concurrency.sh: opens two independent psql sessions to contend for the final seat; expects one Registered and one Waitlisted.
 - teardown.sql: resets fixture schemas. Use only in the disposable database.
 
