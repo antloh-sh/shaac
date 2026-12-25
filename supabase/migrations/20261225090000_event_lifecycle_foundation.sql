@@ -581,7 +581,11 @@ BEGIN
         RAISE EXCEPTION 'Unsupported event lifecycle transition.';
     END CASE;
 
-    PERFORM set_config('app.event_lifecycle_reason', v_reason, true);
+    INSERT INTO shaac_private.event_lifecycle_context
+        (transaction_id, backend_pid, event_id, target_status, actor_type, actor_user_id, reason)
+    VALUES (txid_current(), pg_backend_pid(), p_event_id, p_target_status,
+            'administrator', auth.uid(), v_reason);
+
     UPDATE public.aac_events
     SET lifecycle_status = p_target_status,
         registration_deadline_override = v_override
@@ -604,7 +608,6 @@ SET search_path = public, pg_catalog
 AS $$
 BEGIN
     PERFORM public._set_event_lifecycle(p_event_id, 'Closed', NULL);
-    UPDATE public.aac_events SET registration_deadline_override=false WHERE id=p_event_id;
 END;
 $$;
 
@@ -626,47 +629,57 @@ CREATE OR REPLACE FUNCTION public.process_event_lifecycle()
 RETURNS integer
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public, pg_catalog
+SET search_path = public, shaac_private, pg_catalog
 AS $$
 DECLARE
+    v_event_id uuid;
     v_count integer := 0;
-    v_changed integer := 0;
+    v_target text;
+    v_reason text;
 BEGIN
-    -- End-time completion takes precedence over registration-deadline closure.
-    PERFORM set_config('app.event_lifecycle_reason',
-        'Automatically completed when the event end instant was reached.', true);
-    WITH due AS (
+    -- This function is the only issuer of the explicit scheduler actor marker.
+    -- Completion is processed first so it takes precedence over deadline closure.
+    FOR v_event_id IN
         SELECT id FROM public.aac_events
         WHERE is_deleted=false
           AND lifecycle_status IN ('Open','Closed')
           AND event_end_at IS NOT NULL
           AND event_end_at <= clock_timestamp()
         FOR UPDATE SKIP LOCKED
-    )
-    UPDATE public.aac_events e
-    SET lifecycle_status='Completed', registration_deadline_override=false
-    FROM due
-    WHERE e.id=due.id;
-    GET DIAGNOSTICS v_count = ROW_COUNT;
+    LOOP
+        v_target := 'Completed';
+        v_reason := 'Automatically completed when the event end instant was reached.';
+        INSERT INTO shaac_private.event_lifecycle_context
+            (transaction_id, backend_pid, event_id, target_status, actor_type, actor_user_id, reason)
+        VALUES (txid_current(), pg_backend_pid(), v_event_id, v_target,
+                'scheduler', NULL, v_reason);
+        UPDATE public.aac_events
+        SET lifecycle_status=v_target, registration_deadline_override=false
+        WHERE id=v_event_id;
+        v_count := v_count + 1;
+    END LOOP;
 
-    PERFORM set_config('app.event_lifecycle_reason',
-        'Automatically closed when the registration deadline was reached.', true);
-    WITH due AS (
+    FOR v_event_id IN
         SELECT id FROM public.aac_events
         WHERE is_deleted=false
           AND lifecycle_status='Open'
           AND registration_deadline_override=false
           AND registration_closes_at IS NOT NULL
           AND registration_closes_at <= clock_timestamp()
-          AND (event_end_at IS NULL OR event_end_at > clock_timestamp())
+          AND event_end_at > clock_timestamp()
         FOR UPDATE SKIP LOCKED
-    )
-    UPDATE public.aac_events e
-    SET lifecycle_status='Closed'
-    FROM due
-    WHERE e.id=due.id;
-    GET DIAGNOSTICS v_changed = ROW_COUNT;
-    v_count := v_count + v_changed;
+    LOOP
+        v_target := 'Closed';
+        v_reason := 'Automatically closed when the registration deadline was reached.';
+        INSERT INTO shaac_private.event_lifecycle_context
+            (transaction_id, backend_pid, event_id, target_status, actor_type, actor_user_id, reason)
+        VALUES (txid_current(), pg_backend_pid(), v_event_id, v_target,
+                'scheduler', NULL, v_reason);
+        UPDATE public.aac_events
+        SET lifecycle_status=v_target, registration_deadline_override=false
+        WHERE id=v_event_id;
+        v_count := v_count + 1;
+    END LOOP;
     RETURN v_count;
 END;
 $$;
@@ -681,12 +694,15 @@ REVOKE EXECUTE ON FUNCTION public.publish_event(uuid) FROM PUBLIC, anon;
 REVOKE EXECUTE ON FUNCTION public.close_event(uuid) FROM PUBLIC, anon;
 REVOKE EXECUTE ON FUNCTION public.reopen_event(uuid) FROM PUBLIC, anon;
 REVOKE EXECUTE ON FUNCTION public.cancel_event(uuid,text) FROM PUBLIC, anon;
-REVOKE EXECUTE ON FUNCTION public.process_event_lifecycle() FROM PUBLIC, anon, authenticated;
+REVOKE EXECUTE ON FUNCTION public.process_event_lifecycle() FROM PUBLIC, anon, authenticated, service_role;
+REVOKE EXECUTE ON FUNCTION public.prevent_event_lifecycle_history_mutation() FROM PUBLIC, anon, authenticated, service_role;
+REVOKE EXECUTE ON FUNCTION public.get_event_lifecycle_history(uuid,text,integer,integer) FROM PUBLIC, anon, service_role;
 
 GRANT EXECUTE ON FUNCTION public.publish_event(uuid) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.close_event(uuid) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.reopen_event(uuid) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.cancel_event(uuid,text) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.get_event_lifecycle_history(uuid,text,integer,integer) TO authenticated;
 
 -- Do not replace, unschedule or alter any existing job. If this job name is
 -- already occupied by a different command, abort rather than overwrite it.
