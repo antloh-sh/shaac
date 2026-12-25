@@ -166,9 +166,30 @@ CREATE TABLE IF NOT EXISTS public.event_lifecycle_history (
 CREATE INDEX IF NOT EXISTS event_lifecycle_history_event_changed_idx
     ON public.event_lifecycle_history(event_id, changed_at DESC);
 
--- No application role can write or read the internal lifecycle audit table directly.
-REVOKE ALL ON TABLE public.event_lifecycle_history FROM PUBLIC, anon, authenticated;
-REVOKE ALL ON SEQUENCE public.event_lifecycle_history_id_seq FROM PUBLIC, anon, authenticated;
+-- Private transaction-scoped authority marker. Only SECURITY DEFINER lifecycle
+-- functions can create it; application roles (including service_role) cannot
+-- read or write this schema. A marker is consumed by the AFTER transition trigger.
+CREATE SCHEMA IF NOT EXISTS shaac_private;
+REVOKE ALL ON SCHEMA shaac_private FROM PUBLIC, anon, authenticated, service_role;
+CREATE TABLE IF NOT EXISTS shaac_private.event_lifecycle_context (
+    transaction_id bigint NOT NULL,
+    backend_pid integer NOT NULL,
+    event_id uuid NOT NULL,
+    target_status text NOT NULL,
+    actor_type text NOT NULL CHECK (actor_type IN ('administrator','scheduler')),
+    actor_user_id uuid,
+    reason text NOT NULL,
+    PRIMARY KEY (transaction_id, backend_pid, event_id),
+    CHECK ((actor_type='administrator' AND actor_user_id IS NOT NULL)
+        OR (actor_type='scheduler' AND actor_user_id IS NULL))
+);
+REVOKE ALL ON TABLE shaac_private.event_lifecycle_context FROM PUBLIC, anon, authenticated, service_role;
+
+-- Audit rows are readable only through the role-checked history RPC and writable
+-- only by the SECURITY DEFINER trigger path. service_role receives no table ACL.
+ALTER TABLE public.event_lifecycle_history ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE public.event_lifecycle_history FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON SEQUENCE public.event_lifecycle_history_id_seq FROM PUBLIC, anon, authenticated, service_role;
 
 CREATE OR REPLACE FUNCTION public.sync_aac_event_instants()
 RETURNS trigger
@@ -205,45 +226,224 @@ CREATE OR REPLACE FUNCTION public.audit_aac_event_lifecycle()
 RETURNS trigger
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public, pg_catalog
+SET search_path = public, shaac_private, pg_catalog
 AS $$
 DECLARE
     v_uid uuid := auth.uid();
-    v_reason text := NULLIF(btrim(current_setting('app.event_lifecycle_reason', true)), '');
+    v_context shaac_private.event_lifecycle_context%ROWTYPE;
 BEGIN
     IF TG_OP = 'INSERT' THEN
-        IF v_uid IS NOT NULL AND NOT COALESCE(public.is_admin(), false) THEN
-            RAISE EXCEPTION 'Access denied: admin role required to create events.';
+        IF v_uid IS NULL OR NOT COALESCE(public.is_admin(), false)
+           OR NEW.lifecycle_status <> 'Draft' THEN
+            RAISE EXCEPTION 'Event creation requires an authenticated administrator and Draft status.';
         END IF;
         INSERT INTO public.event_lifecycle_history
             (event_id, previous_status, new_status, actor_type, actor_user_id, reason)
-        VALUES
-            (NEW.id, NULL, NEW.lifecycle_status,
-             CASE WHEN v_uid IS NULL THEN 'scheduler' ELSE 'administrator' END,
-             v_uid, COALESCE(v_reason, 'Event created in Draft.'));
+        VALUES (NEW.id, NULL, 'Draft', 'administrator', v_uid, 'Event created in Draft.');
         RETURN NEW;
     END IF;
 
-    IF NEW.lifecycle_status IS DISTINCT FROM OLD.lifecycle_status THEN
-        IF v_uid IS NOT NULL AND NOT COALESCE(public.is_admin(), false) THEN
-            RAISE EXCEPTION 'Access denied: admin role required to change event lifecycle.';
+    IF NEW.lifecycle_status IS DISTINCT FROM OLD.lifecycle_status
+       OR NEW.registration_deadline_override IS DISTINCT FROM OLD.registration_deadline_override THEN
+        SELECT * INTO v_context
+        FROM shaac_private.event_lifecycle_context
+        WHERE transaction_id=txid_current()
+          AND backend_pid=pg_backend_pid()
+          AND event_id=NEW.id
+          AND target_status=NEW.lifecycle_status
+        FOR UPDATE;
+
+        IF NOT FOUND THEN
+            RAISE EXCEPTION 'Lifecycle fields may only be changed through an authorised lifecycle operation.';
         END IF;
+
         INSERT INTO public.event_lifecycle_history
             (event_id, previous_status, new_status, actor_type, actor_user_id, reason)
-        VALUES
-            (NEW.id, OLD.lifecycle_status, NEW.lifecycle_status,
-             CASE WHEN v_uid IS NULL THEN 'scheduler' ELSE 'administrator' END,
-             v_uid, COALESCE(v_reason, 'Lifecycle status changed.'));
+        VALUES (NEW.id, OLD.lifecycle_status, NEW.lifecycle_status,
+                v_context.actor_type, v_context.actor_user_id, v_context.reason);
+
+        DELETE FROM shaac_private.event_lifecycle_context
+        WHERE transaction_id=txid_current()
+          AND backend_pid=pg_backend_pid()
+          AND event_id=NEW.id;
     END IF;
     RETURN NEW;
 END;
 $$;
 
-DROP TRIGGER IF EXISTS trg_audit_aac_event_lifecycle ON public.aac_events;
-CREATE TRIGGER trg_audit_aac_event_lifecycle
-AFTER INSERT OR UPDATE OF lifecycle_status
+CREATE OR REPLACE FUNCTION public.guard_aac_event_lifecycle_transition()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, shaac_private, pg_catalog
+AS $$
+DECLARE
+    v_context shaac_private.event_lifecycle_context%ROWTYPE;
+    v_now timestamptz := clock_timestamp();
+BEGIN
+    IF TG_OP='INSERT' THEN
+        IF NEW.lifecycle_status IS DISTINCT FROM 'Draft'
+           OR auth.uid() IS NULL
+           OR NOT COALESCE(public.is_admin(), false) THEN
+            RAISE EXCEPTION 'New events must be created by an administrator in Draft status.';
+        END IF;
+        RETURN NEW;
+    END IF;
+
+    IF NEW.lifecycle_status IS NOT DISTINCT FROM OLD.lifecycle_status
+       AND NEW.registration_deadline_override IS NOT DISTINCT FROM OLD.registration_deadline_override THEN
+        RETURN NEW;
+    END IF;
+
+    SELECT * INTO v_context
+    FROM shaac_private.event_lifecycle_context
+    WHERE transaction_id=txid_current()
+      AND backend_pid=pg_backend_pid()
+      AND event_id=NEW.id
+      AND target_status=NEW.lifecycle_status
+    FOR UPDATE;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Direct lifecycle status/override updates are prohibited; use the authorised lifecycle RPC.';
+    END IF;
+
+    IF v_context.actor_type='administrator' THEN
+        IF auth.uid() IS NULL OR auth.uid() IS DISTINCT FROM v_context.actor_user_id
+           OR NOT COALESCE(public.is_admin(), false) THEN
+            RAISE EXCEPTION 'Administrator lifecycle authority could not be verified.';
+        END IF;
+        IF v_context.target_status='Open' AND OLD.lifecycle_status='Draft' THEN
+            IF NEW.event_start_at IS NULL OR NEW.event_end_at IS NULL
+               OR NEW.event_start_at <= v_now OR NEW.event_end_at <= v_now
+               OR NEW.event_end_at <= NEW.event_start_at THEN
+                RAISE EXCEPTION 'Publishing requires valid future event start and end instants.';
+            END IF;
+            IF NEW.registration_closes_at IS NOT NULL
+               AND (NEW.registration_closes_at <= v_now
+                    OR NEW.registration_closes_at > NEW.event_start_at) THEN
+                RAISE EXCEPTION 'Registration deadline must be in the future and no later than event start.';
+            END IF;
+            IF NEW.registration_deadline_override IS DISTINCT FROM false THEN
+                RAISE EXCEPTION 'Publishing a Draft event cannot enable the registration deadline override.';
+            END IF;
+        ELSIF v_context.target_status='Open' AND OLD.lifecycle_status='Closed' THEN
+            IF NEW.event_end_at IS NULL OR NEW.event_end_at <= v_now THEN
+                RAISE EXCEPTION 'An event that has ended cannot be reopened.';
+            END IF;
+            IF NEW.registration_deadline_override IS DISTINCT FROM
+               (NEW.registration_closes_at IS NOT NULL AND NEW.registration_closes_at <= v_now) THEN
+                RAISE EXCEPTION 'Reopening must set the deadline override consistently.';
+            END IF;
+        ELSIF v_context.target_status='Closed' AND OLD.lifecycle_status='Open' THEN
+            IF NEW.registration_deadline_override IS DISTINCT FROM false THEN
+                RAISE EXCEPTION 'Manual closing must clear the registration deadline override.';
+            END IF;
+        ELSIF v_context.target_status='Cancelled'
+              AND OLD.lifecycle_status IN ('Draft','Open','Closed') THEN
+            IF length(btrim(v_context.reason))=0 THEN
+                RAISE EXCEPTION 'Cancellation requires a non-empty administrator reason.';
+            END IF;
+            IF NEW.registration_deadline_override IS DISTINCT FROM false THEN
+                RAISE EXCEPTION 'Cancellation must clear the registration deadline override.';
+            END IF;
+        ELSE
+            RAISE EXCEPTION 'Prohibited administrator lifecycle transition: % -> %.',
+                OLD.lifecycle_status, NEW.lifecycle_status;
+        END IF;
+    ELSIF v_context.actor_type='scheduler' THEN
+        IF v_context.actor_user_id IS NOT NULL
+           OR OLD.lifecycle_status NOT IN ('Open','Closed')
+           OR NEW.lifecycle_status NOT IN ('Closed','Completed') THEN
+            RAISE EXCEPTION 'Invalid scheduler lifecycle transition.';
+        END IF;
+        IF NEW.lifecycle_status='Closed' THEN
+            IF OLD.lifecycle_status <> 'Open'
+               OR OLD.registration_deadline_override
+               OR NEW.registration_deadline_override IS DISTINCT FROM false
+               OR NEW.registration_closes_at IS NULL
+               OR NEW.registration_closes_at > v_now
+               OR NEW.event_end_at <= v_now THEN
+                RAISE EXCEPTION 'Scheduler close preconditions are not satisfied.';
+            END IF;
+        ELSIF NEW.lifecycle_status='Completed' THEN
+            IF NEW.event_end_at IS NULL OR NEW.event_end_at > v_now
+               OR NEW.registration_deadline_override IS DISTINCT FROM false THEN
+                RAISE EXCEPTION 'Scheduler completion requires a reached event end instant.';
+            END IF;
+        END IF;
+    ELSE
+        RAISE EXCEPTION 'Unrecognised lifecycle actor.';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_guard_aac_event_lifecycle_transition ON public.aac_events;
+CREATE TRIGGER trg_guard_aac_event_lifecycle_transition
+BEFORE INSERT OR UPDATE OF lifecycle_status, registration_deadline_override
 ON public.aac_events
-FOR EACH ROW EXECUTE FUNCTION public.audit_aac_event_lifecycle();
+FOR EACH ROW EXECUTE FUNCTION public.guard_aac_event_lifecycle_transition();
+
+CREATE OR REPLACE FUNCTION public.prevent_event_lifecycle_history_mutation()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_catalog
+AS $$
+BEGIN
+    RAISE EXCEPTION 'event_lifecycle_history is append-only; UPDATE, DELETE and TRUNCATE are prohibited.';
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_event_lifecycle_history_no_update_delete ON public.event_lifecycle_history;
+CREATE TRIGGER trg_event_lifecycle_history_no_update_delete
+BEFORE UPDATE OR DELETE ON public.event_lifecycle_history
+FOR EACH ROW EXECUTE FUNCTION public.prevent_event_lifecycle_history_mutation();
+
+DROP TRIGGER IF EXISTS trg_event_lifecycle_history_no_truncate ON public.event_lifecycle_history;
+CREATE TRIGGER trg_event_lifecycle_history_no_truncate
+BEFORE TRUNCATE ON public.event_lifecycle_history
+FOR EACH STATEMENT EXECUTE FUNCTION public.prevent_event_lifecycle_history_mutation();
+
+CREATE OR REPLACE FUNCTION public.get_event_lifecycle_history(
+    p_event_id uuid DEFAULT NULL,
+    p_search text DEFAULT NULL,
+    p_limit integer DEFAULT 50,
+    p_offset integer DEFAULT 0
+)
+RETURNS TABLE (
+    id bigint, event_id uuid, event_description text,
+    previous_status text, new_status text, changed_at timestamptz,
+    actor_type text, actor_user_id uuid, reason text
+)
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = public, pg_catalog
+AS $$
+BEGIN
+    IF auth.uid() IS NULL OR NOT COALESCE(public.is_staff_or_admin(), false) THEN
+        RAISE EXCEPTION 'Access denied: staff or administrator role required.';
+    END IF;
+    IF p_limit IS NULL OR p_limit < 1 OR p_limit > 100
+       OR p_offset IS NULL OR p_offset < 0 THEN
+        RAISE EXCEPTION 'Invalid history pagination: limit must be 1..100 and offset must be non-negative.';
+    END IF;
+    RETURN QUERY
+    SELECT h.id, h.event_id, e.description, h.previous_status, h.new_status,
+           h.changed_at, h.actor_type, h.actor_user_id, h.reason
+    FROM public.event_lifecycle_history h
+    JOIN public.aac_events e ON e.id=h.event_id
+    WHERE (p_event_id IS NULL OR h.event_id=p_event_id)
+      AND (NULLIF(btrim(p_search),'') IS NULL
+           OR h.reason ILIKE '%'||btrim(p_search)||'%'
+           OR h.previous_status ILIKE '%'||btrim(p_search)||'%'
+           OR h.new_status ILIKE '%'||btrim(p_search)||'%'
+           OR e.description ILIKE '%'||btrim(p_search)||'%')
+    ORDER BY h.changed_at DESC, h.id DESC
+    LIMIT p_limit OFFSET p_offset;
+END;
+$$;
 
 CREATE OR REPLACE FUNCTION public.guard_aac_event_soft_delete()
 RETURNS trigger
