@@ -2,6 +2,17 @@
 SELECT set_config('shaac.test_role','staff',false);
 SELECT set_config('request.jwt.claim.sub','11111111-1111-4111-8111-111111111111',false);
 
+DO $marker_acl$
+BEGIN
+    IF has_schema_privilege('authenticated','shaac_private','USAGE')
+       OR has_schema_privilege('service_role','shaac_private','USAGE')
+       OR has_table_privilege('authenticated','shaac_private.registration_status_marker','INSERT')
+       OR has_table_privilege('service_role','shaac_private.registration_status_marker','INSERT') THEN
+        RAISE EXCEPTION 'An application role can access or issue private registration status markers.';
+    END IF;
+END;
+$marker_acl$;
+
 DO $registration_status_guard$
 DECLARE
     v_cancel_event uuid;
