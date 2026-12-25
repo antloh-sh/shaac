@@ -10,7 +10,9 @@ DECLARE
  v_after text;
  v_hist bigint;
 BEGIN
- -- FIXTURE-LEVEL ONLY: snapshot of the synthetic 14-argument test double.\n -- This comparison is not evidence that the deployed production function was preserved.\n SELECT definition INTO v_before FROM public.shaac_fixture_baseline;
+ -- FIXTURE-LEVEL ONLY: snapshot of the synthetic 14-argument test double.
+ -- This comparison is not evidence that the deployed production function was preserved.
+ SELECT definition INTO v_before FROM public.shaac_fixture_baseline;
  IF to_regprocedure('public.upsert_event(uuid,text,date,time without time zone,time without time zone,text,text[],text,integer,boolean,timestamp with time zone,boolean,boolean,text)') IS NULL THEN
    RAISE EXCEPTION '14-argument upsert_event signature missing';
  END IF;
