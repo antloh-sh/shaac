@@ -81,6 +81,7 @@ CREATE TABLE public.event_registrations (
   promoted_by uuid,
   promoted_at timestamptz,
   created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
   CONSTRAINT event_reg_cancel_reason CHECK(status <> 'Cancelled' OR NULLIF(btrim(cancellation_reason),'') IS NOT NULL),
   CONSTRAINT event_reg_dietary CHECK(dietaryrequirement IN ('Regular','Halal','Vegetarian','Others')),
   CONSTRAINT event_reg_nric_format CHECK(nric ~ '^[STFGM][0-9]{7}[A-Z]$')
