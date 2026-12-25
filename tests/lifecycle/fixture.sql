@@ -24,6 +24,11 @@ CREATE TABLE cron.job (
   username name NOT NULL,
   active boolean NOT NULL DEFAULT true
 );
+INSERT INTO cron.job(jobname,schedule,command,username,active)
+VALUES ('fixture-existing-inactive','0 1 * * 1','select 1;',current_user,false),
+       ('fixture-existing-active','0 23 * * 0','select 2;',current_user,true);
+CREATE TABLE public.shaac_fixture_cron_baseline AS SELECT * FROM cron.job;
+
 CREATE FUNCTION cron.schedule(text,text,text) RETURNS bigint
 LANGUAGE plpgsql SECURITY DEFINER AS $$
 DECLARE v_id bigint;
