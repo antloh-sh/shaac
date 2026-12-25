@@ -2,7 +2,11 @@
 
 This is a reproducible acceptance plan, not a claim that the tests have passed. Run only against a disposable Supabase-compatible PostgreSQL database with synthetic events and registrations. Do not use resident data.
 
-## Preconditions
+## Preconditions and local execution package
+
+A starter executable package is provided in tests/lifecycle/README.md. It contains fixture/setup SQL, assertions, teardown SQL, a runner, separate-session concurrency scripts and negative Cron preflight cases. It uses a local schema-contract fixture with synthetic data; it is not a complete dump of the deployed database and does not yet automate every acceptance row. The README identifies the automated subset and remaining manual/automated work.
+
+For the local harness, create an empty database whose name begins shaac_lifecycle_test_, connect only to localhost/127.0.0.1, and run bash tests/lifecycle/run.sh. Never point the scripts at Supabase or another remote database. Use a separate fresh local database for each cron_preflight_negative.sh case. The scripts have not been executed in the current environment.
 
 1. Build a schema-only test fixture matching the deployed `aac_events`, `event_registrations`, `profiles`, `is_admin()`, `auth.uid()`, and existing registration RPC signatures.
 2. Apply the migration to the disposable database.
