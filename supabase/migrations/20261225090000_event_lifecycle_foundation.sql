@@ -697,7 +697,6 @@ $$;
 
 -- Function/table access: lifecycle RPCs are authenticated-admin only.
 REVOKE EXECUTE ON FUNCTION public.sync_aac_event_instants() FROM PUBLIC, anon, authenticated, service_role;
-REVOKE EXECUTE ON FUNCTION public.audit_aac_event_lifecycle() FROM PUBLIC, anon, authenticated, service_role;
 REVOKE EXECUTE ON FUNCTION public.guard_aac_event_lifecycle_transition() FROM PUBLIC, anon, authenticated, service_role;
 REVOKE EXECUTE ON FUNCTION public.guard_aac_event_soft_delete() FROM PUBLIC, anon, authenticated, service_role;
 REVOKE EXECUTE ON FUNCTION public.guard_event_registration_lifecycle() FROM PUBLIC, anon, authenticated, service_role;
