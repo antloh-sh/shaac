@@ -8,6 +8,7 @@ case "$DB" in shaac_lifecycle_test_*) ;; *) echo "Database name must begin shaac
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 psql "$URL" -v ON_ERROR_STOP=1 -f "$ROOT/tests/lifecycle/fixture.sql"
 psql "$URL" -v ON_ERROR_STOP=1 -f "$ROOT/supabase/migrations/20261225090000_event_lifecycle_foundation.sql"
+psql "$URL" -v ON_ERROR_STOP=1 -f "$ROOT/supabase/migrations/20261225100000_registration_status_update_guard.sql"
 psql "$URL" -v ON_ERROR_STOP=1 -f "$ROOT/tests/lifecycle/assertions.sql"
 psql "$URL" -v ON_ERROR_STOP=1 -f "$ROOT/tests/lifecycle/registration_status_assertions.sql"
 psql "$URL" -v ON_ERROR_STOP=1 -f "$ROOT/tests/lifecycle/advanced_assertions.sql"
