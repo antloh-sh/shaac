@@ -173,17 +173,106 @@ BEGIN
  RETURN jsonb_build_object('id',v_id,'status',v_status);
 END $$;
 
-CREATE FUNCTION public.cancel_event_registration(p_reg_id uuid,p_reason text)
-RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path=public,pg_catalog AS $$
-DECLARE v_event uuid;
+-- Baseline test double mirrors the supplied deployed cancellation logic;
+-- Stage 2B-2 replaces it with the same body plus the private marker INSERT.
+CREATE FUNCTION public.cancel_event_registration(p_reg_id uuid, p_reason text)
+RETURNS void
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path TO 'pg_catalog', 'public'
+AS $function$
+DECLARE
+    v_event_id uuid;
+    v_registration public.event_registrations%ROWTYPE;
 BEGIN
- IF NOT public.is_staff_or_admin() THEN RAISE EXCEPTION 'Access denied'; END IF;
- SELECT event_id INTO v_event FROM public.event_registrations WHERE id=p_reg_id;
- PERFORM pg_advisory_xact_lock(hashtextextended('event_registration:'||v_event::text,0));
- UPDATE public.event_registrations SET status='Cancelled',cancellation_reason=p_reason,cancelled_by=auth.uid()
- WHERE id=p_reg_id AND status<>'Cancelled';
- IF NOT FOUND THEN RAISE EXCEPTION 'Registration not found or already cancelled'; END IF;
-END $$;
+    IF NOT public.is_staff_or_admin() THEN
+        RAISE EXCEPTION 'Access denied: staff or admin role required';
+    END IF;
+    IF btrim(coalesce(p_reason, '')) = '' THEN
+        RAISE EXCEPTION 'A cancellation reason is required.';
+    END IF;
+    SELECT er.event_id INTO v_event_id
+    FROM public.event_registrations er WHERE er.id = p_reg_id;
+    IF NOT FOUND THEN RAISE EXCEPTION 'Registration not found.'; END IF;
+    PERFORM pg_advisory_xact_lock(hashtextextended('event_registration:' || v_event_id::text, 0));
+    SELECT * INTO v_registration
+    FROM public.event_registrations er WHERE er.id = p_reg_id FOR UPDATE;
+    IF NOT FOUND THEN RAISE EXCEPTION 'Registration not found.'; END IF;
+    IF v_registration.event_id IS DISTINCT FROM v_event_id THEN
+        RAISE EXCEPTION 'Registration event changed during cancellation.';
+    END IF;
+    IF v_registration.status = 'Cancelled' THEN
+        RAISE EXCEPTION 'Registration is already cancelled.';
+    END IF;
+    IF v_registration.status NOT IN ('Registered', 'Waitlisted') THEN
+        RAISE EXCEPTION 'Only Registered or Waitlisted registrations can be cancelled.';
+    END IF;
+    UPDATE public.event_registrations er
+    SET status = 'Cancelled', cancellation_reason = btrim(p_reason), cancelled_by = auth.uid()
+    WHERE er.id = p_reg_id AND er.event_id = v_event_id
+      AND er.status IN ('Registered', 'Waitlisted');
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Registration is no longer eligible for cancellation.';
+    END IF;
+END;
+$function$;
+
+-- Baseline test double mirrors the supplied deployed promotion logic.
+CREATE FUNCTION public.promote_waitlisted_member(p_reg_id uuid)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path TO 'pg_catalog', 'public'
+AS $function$
+DECLARE
+    v_event_id uuid;
+    v_reg public.event_registrations%ROWTYPE;
+    v_capacity int;
+    v_registered bigint;
+    v_first_id uuid;
+BEGIN
+    IF NOT COALESCE(public.is_admin(), false) THEN
+        RAISE EXCEPTION 'Access denied: admin role required';
+    END IF;
+    SELECT er.event_id INTO v_event_id
+    FROM public.event_registrations er WHERE er.id = p_reg_id;
+    IF NOT FOUND THEN RAISE EXCEPTION 'Registration not found.'; END IF;
+    PERFORM pg_advisory_xact_lock(
+        hashtextextended('event_registration:' || v_event_id::text, 0));
+    SELECT * INTO v_reg
+    FROM public.event_registrations er
+    WHERE er.id = p_reg_id AND er.event_id = v_event_id FOR UPDATE;
+    IF NOT FOUND THEN RAISE EXCEPTION 'Registration not found or event changed.'; END IF;
+    IF v_reg.status <> 'Waitlisted' THEN
+        RAISE EXCEPTION 'Only waitlisted registrations can be promoted.';
+    END IF;
+    SELECT e.max_capacity INTO v_capacity
+    FROM public.aac_events e
+    WHERE e.id = v_event_id AND e.is_deleted = false FOR UPDATE;
+    IF NOT FOUND THEN RAISE EXCEPTION 'Event not found.'; END IF;
+    SELECT er.id INTO v_first_id
+    FROM public.event_registrations er
+    WHERE er.event_id = v_event_id AND er.status = 'Waitlisted'
+    ORDER BY er.created_at ASC NULLS LAST, er.id ASC LIMIT 1;
+    IF v_first_id IS DISTINCT FROM p_reg_id THEN
+        RAISE EXCEPTION 'Only the earliest waitlisted registration can be promoted.';
+    END IF;
+    SELECT count(*) INTO v_registered
+    FROM public.event_registrations er
+    WHERE er.event_id = v_event_id AND er.status = 'Registered';
+    IF v_capacity <> 999 AND v_registered >= v_capacity THEN
+        RAISE EXCEPTION 'Cannot promote: event capacity % is full (% Registered).',
+            v_capacity, v_registered;
+    END IF;
+    UPDATE public.event_registrations er
+    SET status = 'Registered', promoted_at = now(), promoted_by = auth.uid()
+    WHERE er.id = p_reg_id AND er.event_id = v_event_id AND er.status = 'Waitlisted';
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Registration is no longer waitlisted.';
+    END IF;
+    RETURN jsonb_build_object('status', 'Registered', 'over_capacity', false);
+END;
+$function$;
 
 CREATE FUNCTION public.update_event_registration(
  p_reg_id uuid,p_fullname text,p_dateofbirth date,p_gender text,p_contactnumber text,
@@ -200,3 +289,8 @@ END $$;
 
 CREATE TABLE public.shaac_fixture_baseline AS
 SELECT pg_get_functiondef('public.upsert_event(uuid,text,date,time without time zone,time without time zone,text,text[],text,integer,boolean,timestamp with time zone,boolean,boolean,text)'::regprocedure) AS definition;
+
+
+-- Local fixture permissions deliberately simulate direct UPDATE capability for
+-- authenticated administrators and service_role (which bypasses RLS in production).
+GRANT SELECT, UPDATE ON TABLE public.event_registrations TO authenticated, service_role;
