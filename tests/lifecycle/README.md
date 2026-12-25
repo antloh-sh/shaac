@@ -16,6 +16,7 @@ The local PostgreSQL server must support PL/pgSQL and pgcrypto/gen_random_uuid. 
 
 ## Package contents
 
+- `supabase/migrations/20261225100000_registration_status_update_guard.sql`: Stage 2B-2 follow-up migration; adds the private transaction/backend/registration/status marker, atomic single-use trigger, and the narrowly amended deployed cancellation and promotion RPCs.
 - fixture.sql: schema-contract fixture using the inspected deployed event/registration column and function signatures, synthetic role helpers and a test-only 14-argument upsert_event baseline.
 - assertions.sql: checks event INSERT audit, lifecycle publication, registration INSERT guard, duplicate prevention, cancellation, re-registration after cancellation, detail update, Cron job properties and unchanged **fixture test-double** 14-argument upsert definition.
 - registration_status_assertions.sql: checks both permitted cancellation source statuses, promotion capacity and FIFO fairness, promotion audit fields/JSON, participant-detail updates, re-registration, prohibited direct transitions, authenticated/service_role direct UPDATE denial, marker mismatch/reuse, zero-row rollback, forced exceptions and nested-update rejection.
