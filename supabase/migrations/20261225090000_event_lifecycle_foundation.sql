@@ -56,6 +56,30 @@ BEGIN
     ) THEN
         RAISE EXCEPTION 'Stage 2B-1 preflight failed: one or more existing events have a NULL date/start/end time. Resolve those records explicitly before applying the timezone backfill.';
     END IF;
+    IF NOT EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema='public' AND table_name='aac_events' AND column_name='id' AND data_type='uuid'
+    ) OR NOT EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema='public' AND table_name='event_registrations' AND column_name='event_id' AND data_type='uuid'
+    ) OR NOT EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema='public' AND table_name='aac_events' AND column_name='event_date' AND data_type='date'
+    ) OR NOT EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema='public' AND table_name='aac_events' AND column_name='start_time' AND data_type='time without time zone'
+    ) OR NOT EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema='public' AND table_name='aac_events' AND column_name='end_time' AND data_type='time without time zone'
+    ) OR NOT EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema='public' AND table_name='aac_events' AND column_name='registration_closes_at' AND data_type='timestamp with time zone'
+    ) OR NOT EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema='public' AND table_name='aac_events' AND column_name='is_deleted' AND data_type='boolean'
+    ) THEN
+        RAISE EXCEPTION 'Stage 2B-1 preflight failed: deployed event/registration column types differ from the expected UUID, date, time, timestamptz and boolean contract.';
+    END IF;
 END
 $preflight$;
 
@@ -469,8 +493,16 @@ GRANT EXECUTE ON FUNCTION public.cancel_event(uuid,text) TO authenticated;
 DO $cron$
 DECLARE
     v_existing record;
+    v_matches integer;
     v_command text := 'select public.process_event_lifecycle();';
 BEGIN
+    SELECT count(*) INTO v_matches
+    FROM cron.job
+    WHERE jobname='shaac-event-lifecycle-5min';
+    IF v_matches > 1 THEN
+        RAISE EXCEPTION 'Multiple Cron jobs already use shaac-event-lifecycle-5min; none were modified.';
+    END IF;
+
     SELECT jobid, schedule, command INTO v_existing
     FROM cron.job
     WHERE jobname='shaac-event-lifecycle-5min'
