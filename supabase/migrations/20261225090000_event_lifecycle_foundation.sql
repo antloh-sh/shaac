@@ -702,10 +702,10 @@ REVOKE EXECUTE ON FUNCTION public.guard_aac_event_soft_delete() FROM PUBLIC, ano
 REVOKE EXECUTE ON FUNCTION public.guard_event_registration_lifecycle() FROM PUBLIC, anon, authenticated, service_role;
 REVOKE EXECUTE ON FUNCTION public.audit_aac_event_lifecycle() FROM PUBLIC, anon, authenticated, service_role;
 REVOKE EXECUTE ON FUNCTION public._set_event_lifecycle(uuid,text,text) FROM PUBLIC, anon, authenticated, service_role;
-REVOKE EXECUTE ON FUNCTION public.publish_event(uuid) FROM PUBLIC, anon;
-REVOKE EXECUTE ON FUNCTION public.close_event(uuid) FROM PUBLIC, anon;
-REVOKE EXECUTE ON FUNCTION public.reopen_event(uuid) FROM PUBLIC, anon;
-REVOKE EXECUTE ON FUNCTION public.cancel_event(uuid,text) FROM PUBLIC, anon;
+REVOKE EXECUTE ON FUNCTION public.publish_event(uuid) FROM PUBLIC, anon, service_role;
+REVOKE EXECUTE ON FUNCTION public.close_event(uuid) FROM PUBLIC, anon, service_role;
+REVOKE EXECUTE ON FUNCTION public.reopen_event(uuid) FROM PUBLIC, anon, service_role;
+REVOKE EXECUTE ON FUNCTION public.cancel_event(uuid,text) FROM PUBLIC, anon, service_role;
 REVOKE EXECUTE ON FUNCTION public.process_event_lifecycle() FROM PUBLIC, anon, authenticated, service_role;
 REVOKE EXECUTE ON FUNCTION public.prevent_event_lifecycle_history_mutation() FROM PUBLIC, anon, authenticated, service_role;
 REVOKE EXECUTE ON FUNCTION public.get_event_lifecycle_history(uuid,text,integer,integer) FROM PUBLIC, anon, service_role;
