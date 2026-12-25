@@ -68,7 +68,7 @@ The migration never unschedules, updates or replaces existing jobs. It adds a ne
 
 ## Pre-application checks still required
 
-The supplied review provided deployed column facts and function names, but did not include the actual current bodies/signatures for the RPCs, the full deployed table DDL, existing triggers/indexes, or the current Cron inventory. Therefore these must be checked by the database owner against a schema-only staging export before live application:
+Read-only live inspection has confirmed the deployed 14-argument upsert_event signature and its impact-review safeguards, the register/cancel/detail-update RPC signatures and relevant bodies, the event/registration triggers and indexes, key constraints, and the current Cron jobs. This inspection was not a full schema-only export and did not verify every table ACL, RLS policy, dependency or status-writing path. Before live application, the database owner must still reconcile the full deployed DDL and migration history and verify:
 
 - Confirm `aac_events.id` is UUID and that `event_registrations.event_id` references it.
 - Confirm the exact deployed `aac_events` legacy column types and the `event_registrations(event_id,status)` columns.
