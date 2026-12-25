@@ -168,3 +168,20 @@ WHERE id = :test_event_id;
 ```
 
 The failed direct updates must leave all old values unchanged. Also test a statement changing legacy fields and supplying conflicting instants: legacy-derived values must win. Verify the existing 14-argument `upsert_event` definition/body and impact-review behavior are unchanged.
+
+
+## Additional registration-path and deployment assertions (52–60)
+
+| # | Scenario | Expected result |
+|---:|---|---|
+| 52 | Existing register_for_event inserts for an Open event | Insert succeeds and passes the new BEFORE INSERT lifecycle guard; existing advisory-lock and capacity logic remain in effect |
+| 53 | Existing register_for_event attempts Draft/Closed/Completed/Cancelled event | Rejected by lifecycle INSERT guard; no registration row is created |
+| 54 | Cancel an active registration, then re-register the same NRIC through register_for_event | Cancellation remains; new INSERT is allowed only while event is Open and before deadline; unique partial index permits the new row after cancellation |
+| 55 | update_event_registration changes details on Registered or Waitlisted row | Detail update succeeds; status is unchanged |
+| 56 | update_event_registration targets Cancelled row | Rejected/not found; status remains Cancelled |
+| 57 | Attempt to reactivate a Cancelled row through the confirmed registration RPCs | No confirmed RPC path performs this; status remains Cancelled |
+| 58 | Existing matching lifecycle Cron job is inactive | Migration preflight fails clearly; job row is unchanged |
+| 59 | Existing matching lifecycle Cron job has wrong username | Migration preflight fails clearly; job row is unchanged |
+| 60 | Existing matching lifecycle Cron job has wrong schedule or command | Migration preflight fails clearly; job row is unchanged |
+
+The lifecycle INSERT guard does not prevent an UPDATE from changing a registration's status. Verify table UPDATE grants/RLS and every deployed status-writing function. If a waitlist-promotion function exists, test that it only promotes an already-active Waitlisted row and does not reactivate Cancelled rows. This is a separate UPDATE-path concern, not evidence that the INSERT guard is bypassed for a new registration.
