@@ -1,4 +1,4 @@
-# SHAAC Stage 2B-1 — Event lifecycle migration
+# SHAAC Stage 2B — Event lifecycle migrations (2B-1 and 2B-2)
 
 ## Scope and migration-history decision
 
@@ -56,7 +56,8 @@ It updates no rows in `event_registrations`. Legacy `event_date`, `start_time`, 
 - Registration inserts are rejected unless the event exists, is not soft-deleted, is Open, has not ended, and is before its registration deadline unless the reopening override is active. Existing RPC logic still owns duplicate, advisory-lock, capacity/waitlist and resident snapshot handling.
 - Only Draft events can be soft-deleted; no hard deletes are introduced.
 - Scheduler completes Open/Closed events at end time before considering deadline closure. It leaves Draft/Cancelled unchanged and skips deadline closure while the override is active.
-- Every status/override transition is checked by a BEFORE trigger. Direct table updates without a private, transaction-scoped authority marker are rejected, even for administrators. The marker is inserted only by the SECURITY DEFINER administrator transition RPCs or the restricted scheduler function, and is consumed by the AFTER audit trigger.
+- Every event lifecycle status/override transition is checked by a BEFORE trigger and its private lifecycle marker is consumed by the AFTER audit trigger.
+- Registration status UPDATEs are separately guarded by `trg_guard_event_registration_status_update`. Only Registered → Cancelled, Waitlisted → Cancelled, and Waitlisted → Registered are accepted, and only when the exact transaction/backend/registration/status/operation marker is present. The cancellation and promotion RPCs issue their own marker immediately before the existing UPDATE; the BEFORE trigger consumes it atomically with `DELETE ... RETURNING`.
 - Administrator markers carry the authenticated administrator UUID and a reason. Scheduler markers are explicit, transaction-scoped entries with actor type `scheduler` and a NULL user UUID; a NULL `auth.uid()` alone is never interpreted as scheduler authority.
 - Status changes are audited once by an AFTER trigger. The marker is removed in the same transaction after audit insertion, so failed transitions roll back both the event update and audit record.
 - Lifecycle history is readable through `get_event_lifecycle_history(uuid,text,integer,integer)` by authenticated staff and administrators (role checked with the existing `is_staff_or_admin()`). It supports optional event ID and text search, with a 1–100 row page size and non-negative offset. Direct table reads remain revoked.
@@ -81,27 +82,20 @@ Read-only live inspection has confirmed the deployed 14-argument upsert_event si
 
 The migration deliberately fails if required legacy date/time fields contain NULL values, rather than guessing how to construct an absolute instant.
 
-## Registration status-write inventory and remaining ACL/RLS confirmation
+## Registration status-write inventory and ACL/RLS boundary
 
-The reviewed registration paths must be considered separately; the lifecycle INSERT trigger is not an UPDATE guard:
+The Stage 2B-2 follow-up migration adds a targeted UPDATE guard based on the exact deployed cancellation and promotion RPC definitions supplied for independent review:
 
-- **INSERT:** `public.register_for_event(uuid,text,text,date,text,text,text,text,text)` inserts a new registration after acquiring the event advisory transaction lock and checking event/capacity/duplicate conditions. New registration after cancellation is a new INSERT and is subject to the lifecycle INSERT guard.
-- **Cancellation UPDATE:** `public.cancel_event_registration(uuid,text)` changes an existing registration to `Cancelled` after obtaining the shared event advisory lock and re-reading/locking the registration. It does not insert a row or reactivate a cancelled row.
-- **Participant-detail UPDATE:** `public.update_event_registration(uuid,text,date,text,text,text,text,text)` changes participant detail columns and filters out `Cancelled` rows. The inspected body does not change registration status.
-- **Waitlist-promotion UPDATE:** The available live function inventory did not establish a separately deployed waitlist-promotion function. The `event_registrations` table contains `promoted_by` and `promoted_at` columns, but those columns alone do not prove a promotion routine exists. Any promotion routine must be found by inspecting all deployed function definitions and trigger functions for writes to `event_registrations.status`. Promotion is an UPDATE of an already-active Waitlisted row to Registered; it must preserve the shared per-event lock and capacity serialization used by registration/cancellation. Do not add a broad status UPDATE trigger until the promotion path, lock order, capacity invariant and legitimate state transitions have been analysed.
-- **Other status paths:** Direct SQL by table owners/privileged roles, additional SECURITY DEFINER functions, triggers, background workers and service-role code can potentially update status independently. The three named RPCs do not constitute a complete status-write inventory.
+- **INSERT:** `public.register_for_event(uuid,text,text,date,text,text,text,text,text)` remains unchanged. It inserts a new row after its existing event advisory lock and duplicate/capacity checks. New registration after cancellation is a new INSERT; the cancelled row remains unchanged.
+- **Cancellation UPDATE:** `public.cancel_event_registration(uuid,text)` retains its staff/admin check, reason validation, shared event advisory lock, authoritative `FOR UPDATE` re-read, eligibility checks, cancellation reason and `cancelled_by` field. The only addition is a private marker INSERT immediately before the existing status UPDATE.
+- **Participant-detail UPDATE:** `public.update_event_registration(uuid,text,date,text,text,text,text,text)` remains unchanged. It updates participant details only and filters out Cancelled rows; it does not issue a status marker.
+- **Waitlist-promotion UPDATE:** `public.promote_waitlisted_member(uuid)` retains its admin check, shared event advisory lock, authoritative registration/event row locks, earliest-waitlisted ordering, capacity check, `promoted_at`/`promoted_by` fields and JSON return keys. The only addition is a private marker INSERT immediately before the existing status UPDATE.
 
-Before approval, obtain read-only confirmation from the exact target project for these specific objects:
+The private marker is bound to `txid_current()`, `pg_backend_pid()`, a unique marker UUID, registration ID, old/new status and operation. The exact transition tuple is unique within a transaction/backend. The trigger uses one atomic `DELETE ... RETURNING` to consume the matching marker. No separately callable marker-creation helper exists. The schema/table are inaccessible to `PUBLIC`, `anon`, `authenticated` and `service_role`; the migration grants INSERT only to the existing SECURITY DEFINER RPC owner roles and aborts if an application role inherits those marker-writer privileges.
 
-1. `pg_get_functiondef()` and full identity/security metadata (arguments, owner, `prosecdef`, `proconfig`, ACL) for the three RPCs above, every other function whose definition references `public.event_registrations` or writes `status`, and every trigger function attached to `public.event_registrations`. Include any waitlist-promotion routine if one exists.
-2. `GRANT`/ACL state for `public.event_registrations` at table and column level, including effective privileges inherited through role membership, for `PUBLIC`, `anon`, `authenticated`, `service_role`, staff/admin roles, and the table owner. Confirm INSERT/UPDATE/DELETE/TRUNCATE and relevant SELECT grants.
-3. `pg_class.relrowsecurity` and `relforcerowsecurity` for `public.event_registrations`, plus every row in `pg_policies` for that table (including command, roles, USING and WITH CHECK expressions). Confirm whether RLS is enabled/forced and whether any policy permits direct status updates.
-4. All triggers on `public.event_registrations`, including internal/non-internal distinction, enabled state, trigger definition and called function body.
-5. Role membership and ownership for the table and status-writing functions, including whether privileged roles can bypass RLS or invoke a path that changes status without the event advisory lock.
+The guard rejects all other actual status changes, including Cancelled reactivation, Cancelled → Waitlisted and Registered → Waitlisted. Direct updates by authenticated administrators and `service_role` have no marker and are rejected even where table UPDATE privileges or RLS bypass would otherwise permit the statement. An unchanged status value is not an actual transition.
 
-The current read-only inspection established the bodies and broad behaviour of the three named RPCs and the known update timestamp trigger. It did **not** conclusively establish the complete effective table/column ACLs, all RLS policies, inherited privileges, or every function/trigger/privileged status-writing path. These are explicit approval blockers, not assumed-safe omissions.
-
-The lifecycle INSERT guard protects only INSERT operations. It does not prevent a privileged UPDATE from changing `status`, including an invalid reactivation or a waitlist promotion. This migration deliberately does not add a broad registration status UPDATE trigger. If the inventory finds an additional status-writing path, design and review a targeted control that preserves the established per-event lock order and legitimate promotion semantics before changing the migration.
+Before approval for execution, independently confirm the complete effective ACL/RLS/function/trigger inventory and role membership in the exact target project. The migration's ownership and privilege preflight is intended to fail closed; it is not a substitute for that review. In particular, confirm that no additional privileged status-writing function, trigger or background path exists outside the two authorised RPCs. The migration does not replace `register_for_event` or `update_event_registration`, and does not alter registration INSERT semantics or participant-detail update behaviour.
 
 ## Migration-history adoption
 
@@ -109,15 +103,14 @@ Because the project has manually maintained database objects, do not infer that 
 
 ## Registration-path review
 
-The inspected deployed functions have distinct write behaviours:
+The four relevant deployed RPCs have distinct responsibilities:
 
-- register_for_event(uuid,text,text,date,text,text,text,text,text) inserts a row into event_registrations. The new BEFORE INSERT lifecycle trigger therefore applies to the existing SECURITY DEFINER RPC without replacing its body. The RPC retains its advisory-lock, duplicate, capacity/waitlist, resident snapshot and registration-start timestamp behaviour.
-- cancel_event_registration(uuid,text) updates an existing row to Cancelled; it does not insert or reactivate a row.
-- update_event_registration(uuid,text,date,text,text,text,text,text) updates participant detail fields only and filters out already-cancelled rows. It does not change status and cannot reactivate a cancelled registration.
+- `register_for_event(uuid,text,text,date,text,text,text,text,text)`: unchanged INSERT path; a new row is created after the existing lock and registration checks.
+- `cancel_event_registration(uuid,text)`: authorised Registered/Waitlisted → Cancelled UPDATE; exact deployed locking, re-read, validation and cancellation audit fields are retained.
+- `update_event_registration(uuid,text,date,text,text,text,text,text)`: unchanged participant-details-only UPDATE; it cannot change status or reactivate a cancelled registration.
+- `promote_waitlisted_member(uuid)`: authorised earliest-Waitlisted → Registered UPDATE; exact deployed FIFO, capacity, locking and promotion audit behaviour are retained.
 
-A new registration after cancellation is a new INSERT and is subject to the lifecycle INSERT guard. A waitlist promotion, if present in a deployed build, is an UPDATE of an already-active Waitlisted row to Registered, not creation or reactivation of a cancelled row; the INSERT guard does not govern that UPDATE. The reviewed live function inventory did not establish a deployed promote_waitlisted_member function, so its existence and any other direct status-writing path must be checked against the exact target schema before execution. The fixture tests the confirmed register/cancel/detail-update paths and separately asserts that the migration's INSERT guard cannot be mistaken for an UPDATE guard.
-
-Direct privileged SQL or a separately granted table UPDATE can bypass an INSERT-only trigger by changing registration status. This migration does not add a registration status UPDATE guard. Confirm deployed table ACLs/RLS and all status-writing functions before approval; if arbitrary active-status updates are permitted, design a separate guard and lock-order review rather than assuming this migration covers them.
+The registration status guard applies to every actual status UPDATE and requires the one-use private marker issued by the cancellation or promotion RPC. A successful status UPDATE consumes the marker. A rejected or failed RPC statement rolls back marker creation/consumption with the update. The fixture package adds explicit cases for zero-row updates, exceptions, marker mismatch/reuse and a nested status update.
 
 ## Validation status
 
