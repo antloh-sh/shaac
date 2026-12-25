@@ -27,9 +27,9 @@ The fixture's RPC bodies are deliberately small test doubles, not copies of the 
 
 ## What this does not yet execute
 
-The harness does not yet implement all 60 rows in tests/event_lifecycle_test_plan.md. In particular, forced audit-trigger rollback, marker-consumption failure injection, RLS/ACL matrix, every lifecycle transition edge, Cron conflict variants, deadline exact-boundary cases, scheduler role invocation, and all registration validation branches still require dedicated cases. Separate-session concurrency is included for capacity only; duplicate concurrency should be added in a follow-up.
+The harness currently executes a meaningful subset of the 60-case matrix: new-event Draft audit, Draft registration rejection, publish, registration insert, duplicate rejection, detail update, cancellation and re-registration, 14-argument upsert definition/safeguard checks, forced audit rollback, marker cleanup, direct lifecycle guard, close/reopen, Singapore timestamp synchronization and inconsistent-instant rejection, scheduler completion/idempotency/attribution, Cron role and preservation assertions, plus separate-session capacity and duplicate races. The negative Cron script covers unsuitable schedule, command, active flag and username when run once per fresh database. The remaining acceptance cases are not yet automated: all deadline exact-boundary/override branches, the complete transition/soft-delete matrix, history pagination and text search, direct audit-table ACL/RLS and append-only denial for every role, initial legacy data/status checksums, all registration validation branches, and the full scheduler deadline/lock-skipping matrix. Treat these as outstanding package work, not as passed tests.
 
-No PostgreSQL runtime is available in the current work environment, so none of these scripts has been executed here. Do not interpret a checked-in harness as a passing test report.
+No PostgreSQL runtime is available in the current work environment, so none of these scripts has been executed here. The scripts are committed as an executable starting package, not a certified completion of the full acceptance matrix. Do not interpret a checked-in harness as a passing test report.
 
 ## Negative Cron preflight cases
 
