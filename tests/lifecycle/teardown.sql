@@ -5,3 +5,7 @@ DROP SCHEMA IF EXISTS cron CASCADE;
 DROP SCHEMA IF EXISTS auth CASCADE;
 DROP SCHEMA public CASCADE;
 CREATE SCHEMA public;
+
+DROP ROLE IF EXISTS shaac_test_admin;
+DROP ROLE IF EXISTS shaac_test_staff;
+DROP ROLE IF EXISTS shaac_test_unauthorised;
