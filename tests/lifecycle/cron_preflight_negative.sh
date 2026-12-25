@@ -11,7 +11,7 @@ psql "$URL" -v ON_ERROR_STOP=1 -f "$ROOT/tests/lifecycle/fixture.sql"
 case "$SHAAC_CRON_BAD_FIELD" in
   schedule) SCHEDULE='0 1 * * *'; COMMAND='select public.process_event_lifecycle();'; ACTIVE=true; USERNAME_EXPR=current_user ;;
   command) SCHEDULE='*/5 * * * *'; COMMAND='select 42;'; ACTIVE=true; USERNAME_EXPR=current_user ;;
-  active) SCHEDULE='*/5 * * * *'; COMMAND='select public.process_event_lifecycle();'; ACTIVE=false; USERNAME=postgres ;;
+  active) SCHEDULE='*/5 * * * *'; COMMAND='select public.process_event_lifecycle();'; ACTIVE=false; USERNAME_EXPR=current_user ;;
   username) SCHEDULE='*/5 * * * *'; COMMAND='select public.process_event_lifecycle();'; ACTIVE=true; USERNAME_EXPR="'shaac_test_staff'" ;;
   *) echo "SHAAC_CRON_BAD_FIELD must be schedule, command, active, or username" >&2; exit 2 ;;
 esac
