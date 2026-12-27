@@ -26,12 +26,30 @@ jobs:
           set -euo pipefail
           test "${GITHUB_REF_NAME}" = "ops/shaac-test-migration-history-repair"
           test -n "${SUPABASE_DB_URL:-}" || { echo "::error::Missing SHAAC_TEST_DB_URL repository secret"; exit 1; }
-          host="$(python -c 'import os,urllib.parse; print(urllib.parse.urlparse(os.environ["SUPABASE_DB_URL"]).hostname or "")')"
-          test "$host" = "db.${EXPECTED_PROJECT_REF}.supabase.co" || {
-            echo "::error::Database URL host does not match the approved SHAAC-Test project."
-            exit 1
-          }
-          echo "Target host verified: $host"
+          python - <<'PY'
+          import os
+          from urllib.parse import urlparse
+
+          url = urlparse(os.environ["SUPABASE_DB_URL"])
+          expected_user = f"postgres.{os.environ['EXPECTED_PROJECT_REF']}"
+          host = url.hostname or ""
+
+          valid = (
+              url.scheme in ("postgres", "postgresql")
+              and host.endswith(".pooler.supabase.com")
+              and host != "pooler.supabase.com"
+              and url.username == expected_user
+              and url.port == 5432
+              and url.path == "/postgres"
+              and bool(url.password)
+          )
+          if not valid:
+              raise SystemExit(
+                  "::error::Database URL must use the SHAAC-Test Session pooler "
+                  "(project-specific username, port 5432, database postgres)."
+              )
+          print("Target Session pooler verified for approved SHAAC-Test project.")
+          PY
       - name: Install PostgreSQL client and Supabase CLI
         shell: bash
         run: |
