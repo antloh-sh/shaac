@@ -82,15 +82,15 @@ BEGIN
     END IF;
     IF (SELECT shaac_test_roles FROM public.shaac_fixture_baseline) IS DISTINCT FROM (
       SELECT jsonb_agg(jsonb_build_object(
-        'oid',r.oid,'rolname',r.rolname,'rolsuper',r.rolsuper,
-        'rolinherit',r.rolinherit,'rolcreaterole',r.rolcreaterole,
-        'rolcreatedb',r.rolcreatedb,'rolcanlogin',r.rolcanlogin,
-        'rolreplication',r.rolreplication,'rolbypassrls',r.rolbypassrls,
-        'rolconnlimit',r.rolconnlimit,'rolvaliduntil',r.rolvaliduntil,
-        'rolconfig',r.rolconfig
-      ) ORDER BY r.rolname)
-      FROM pg_roles r
-      WHERE r.rolname IN ('shaac_test_admin','shaac_test_staff','shaac_test_unauthorised')
+        'oid',role_row.oid,'rolname',role_row.rolname,'rolsuper',role_row.rolsuper,
+        'rolinherit',role_row.rolinherit,'rolcreaterole',role_row.rolcreaterole,
+        'rolcreatedb',role_row.rolcreatedb,'rolcanlogin',role_row.rolcanlogin,
+        'rolreplication',role_row.rolreplication,'rolbypassrls',role_row.rolbypassrls,
+        'rolconnlimit',role_row.rolconnlimit,'rolvaliduntil',role_row.rolvaliduntil,
+        'rolconfig',role_row.rolconfig
+      ) ORDER BY role_row.rolname)
+      FROM pg_roles AS role_row
+      WHERE role_row.rolname IN ('shaac_test_admin','shaac_test_staff','shaac_test_unauthorised')
     ) THEN
       RAISE EXCEPTION 'Cleanup refused: one or more harness role OIDs/attributes differ from recorded provenance.';
     END IF;
