@@ -29,15 +29,12 @@ BEGIN
     ] LOOP
       EXECUTE format('REVOKE ALL ON TABLE public.%I FROM %I', t, sig);
     END LOOP;
-    IF NOT EXISTS (
-      SELECT 1 FROM pg_policy p JOIN pg_class c ON c.oid=p.polrelid
-      JOIN pg_namespace n ON n.oid=c.relnamespace
-      WHERE n.nspname='public' AND c.relname=t AND p.polname='Admins have full access'
-    ) THEN
-      EXECUTE format(
-        'CREATE POLICY "Admins have full access" ON public.%I FOR ALL TO authenticated USING (public.is_admin()) WITH CHECK (public.is_admin())',
-        t);
-    END IF;
+    -- Recreate our own named policy deterministically; verification below also
+    -- rejects any additional policy of any name on the fixture tables.
+    EXECUTE format('DROP POLICY IF EXISTS "Admins have full access" ON public.%I', t);
+    EXECUTE format(
+      'CREATE POLICY "Admins have full access" ON public.%I FOR ALL TO authenticated USING (public.is_admin()) WITH CHECK (public.is_admin())',
+      t);
   END LOOP;
 
   -- Fixture ACLs intentionally mirror the deployed baseline's narrow direct ACLs.
@@ -123,18 +120,23 @@ BEGIN
             WHERE n.nspname='public' AND c.relname=t) THEN
       RAISE EXCEPTION 'RLS is not enabled on public.%', t;
     END IF;
-    IF EXISTS (
+    -- Exactly one policy may exist on each synthetic table, and it must be the
+    -- permissive authenticated-admin policy. Deparsed expressions must be a bare
+    -- (optionally parenthesised) call to public.is_admin(), with no OR/bypass term.
+    IF (SELECT count(*) FROM pg_policy p JOIN pg_class c ON c.oid=p.polrelid
+        JOIN pg_namespace n ON n.oid=c.relnamespace
+        WHERE n.nspname='public' AND c.relname=t) <> 1
+       OR NOT EXISTS (
       SELECT 1 FROM pg_policy p JOIN pg_class c ON c.oid=p.polrelid
       JOIN pg_namespace n ON n.oid=c.relnamespace
       WHERE n.nspname='public' AND c.relname=t AND p.polname='Admins have full access'
-        AND (p.polcmd<>'*' OR p.polroles<>ARRAY[(SELECT oid FROM pg_roles WHERE rolname='authenticated')]::oid[]
-          OR p.polqual IS NULL OR p.polwithcheck IS NULL)
-    ) OR NOT EXISTS (
-      SELECT 1 FROM pg_policy p JOIN pg_class c ON c.oid=p.polrelid
-      JOIN pg_namespace n ON n.oid=c.relnamespace
-      WHERE n.nspname='public' AND c.relname=t AND p.polname='Admins have full access'
+        AND p.polpermissive IS TRUE AND p.polcmd='*'
+        AND p.polroles=ARRAY[(SELECT oid FROM pg_roles WHERE rolname='authenticated')]::oid[]
+        AND p.polqual IS NOT NULL AND p.polwithcheck IS NOT NULL
+        AND pg_get_expr(p.polqual,p.polrelid) ~ '^\(*[[:space:]]*(public\.)?is_admin[[:space:]]*\([[:space:]]*\)[[:space:]]*\)*$'
+        AND pg_get_expr(p.polwithcheck,p.polrelid) ~ '^\(*[[:space:]]*(public\.)?is_admin[[:space:]]*\([[:space:]]*\)[[:space:]]*\)*$'
     ) THEN
-      RAISE EXCEPTION 'RLS policy verification failed on public.%', t;
+      RAISE EXCEPTION 'RLS policy set/expression verification failed on public.% (expected sole permissive authenticated policy enforcing public.is_admin())', t;
     END IF;
     FOREACH r IN ARRAY ARRAY['anon','shaac_test_admin','shaac_test_staff','shaac_test_unauthorised'] LOOP
       IF has_table_privilege(r,format('public.%I',t),'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') THEN

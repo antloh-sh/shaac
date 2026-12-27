@@ -261,6 +261,20 @@ BEGIN
 END
 $triggers$;
 
+-- Policies depend on public.is_admin(); remove only the two harness policies
+-- (conditionally, inside Phase 2) before dropping that function. RESTRICT on
+-- functions still protects against any unexpected remaining policy dependency.
+DO $policies$
+BEGIN
+  IF to_regclass('public.event_registrations') IS NOT NULL THEN
+    DROP POLICY IF EXISTS "Admins have full access" ON public.event_registrations;
+  END IF;
+  IF to_regclass('public.aac_events') IS NOT NULL THEN
+    DROP POLICY IF EXISTS "Admins have full access" ON public.aac_events;
+  END IF;
+END
+$policies$;
+
 DROP FUNCTION IF EXISTS public.cancel_event_registration(uuid,text);
 DROP FUNCTION IF EXISTS public.promote_waitlisted_member(uuid);
 DROP FUNCTION IF EXISTS public.guard_event_registration_status_update();
@@ -317,7 +331,6 @@ COMMIT;
 -- and never run db push. Exact version/name verification gates CLI advice.
 DO $history_advisory$
 DECLARE
-  v_found integer := 0;
   r record;
 BEGIN
   IF to_regclass('supabase_migrations.schema_migrations') IS NULL THEN
@@ -325,31 +338,43 @@ BEGIN
     RETURN;
   END IF;
 
-  SELECT count(*) INTO v_found FROM supabase_migrations.schema_migrations
-  WHERE (version='20261225090000' AND name='event_lifecycle_foundation')
-     OR (version='20261225100000' AND name='registration_status_update_guard');
-
+  -- Inspect by BOTH name and version so a renamed/re-versioned row is surfaced,
+  -- not missed. Exact SHAAC-Test pairs supplied by the reviewer are the only
+  -- repair candidates. Version 20261227120936 is pg_cron setup and is never a
+  -- repair candidate or modified here.
   IF EXISTS (
     SELECT 1 FROM supabase_migrations.schema_migrations
-    WHERE version IN ('20261225090000','20261225100000')
+    WHERE (name IN ('event_lifecycle_foundation','registration_status_update_guard')
+           OR version IN ('20261227121517','20261227121532'))
       AND (version,name) NOT IN (
-        ('20261225090000','event_lifecycle_foundation'),
-        ('20261225100000','registration_status_update_guard')
+        ('20261227121517','event_lifecycle_foundation'),
+        ('20261227121532','registration_status_update_guard')
       )
   ) THEN
-    RAISE WARNING 'Migration history: lifecycle version exists with an unexpected name. Do NOT run CLI repair until investigated manually.';
-  ELSIF v_found > 0 THEN
+    RAISE WARNING 'Migration history: lifecycle name/version mismatch found. Do NOT run CLI repair until investigated manually.';
+  ELSE
     FOR r IN
       SELECT version,name FROM supabase_migrations.schema_migrations
-      WHERE (version='20261225090000' AND name='event_lifecycle_foundation')
-         OR (version='20261225100000' AND name='registration_status_update_guard')
+      WHERE (version='20261227121517' AND name='event_lifecycle_foundation')
+         OR (version='20261227121532' AND name='registration_status_update_guard')
       ORDER BY version
     LOOP
-      RAISE NOTICE 'Migration history: verified exact pair (%, %). Only after separate approval and confirming SHAAC-Test linkage: supabase migration repair --status reverted % --remote',r.version,r.name,r.version;
+      RAISE NOTICE 'Migration history: verified exact SHAAC-Test pair (%, %). Only after separate approval and confirming SHAAC-Test linkage: supabase migration repair --status reverted % --remote',r.version,r.name,r.version;
     END LOOP;
-    RAISE NOTICE 'Migration history: never touch other rows (including pg_cron setup history) and never run db push.';
+    IF NOT EXISTS (
+      SELECT 1 FROM supabase_migrations.schema_migrations
+      WHERE version='20261227121517' AND name='event_lifecycle_foundation'
+    ) AND NOT EXISTS (
+      SELECT 1 FROM supabase_migrations.schema_migrations
+      WHERE version='20261227121532' AND name='registration_status_update_guard'
+    ) THEN
+      RAISE NOTICE 'Migration history: neither exact SHAAC-Test lifecycle pair was found; no history repair is recommended.';
+    END IF;
+  END IF;
+  IF EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations WHERE version='20261227120936') THEN
+    RAISE NOTICE 'Migration history: pg_cron setup record version 20261227120936 is present and untouched.';
   ELSE
-    RAISE NOTICE 'Migration history: no exact lifecycle history rows found (expected for direct psql application); no history repair is needed. Non-lifecycle/pg_cron records were not touched.';
+    RAISE NOTICE 'Migration history: pg_cron setup record version 20261227120936 was not found; no migration-history row was modified by this script.';
   END IF;
 END
 $history_advisory$;

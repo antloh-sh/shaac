@@ -23,7 +23,7 @@ The local `fixture.sql`, `run.sh`, `concurrency.sh`, `cron_preflight_negative.sh
 3. It revokes `PUBLIC`/`anon` and test-role table access, limits direct `authenticated`/`service_role` table access on `event_registrations` to `SELECT, UPDATE` (required by the direct-update trigger assertion), and removes direct application-role access on `aac_events`.
 4. It locks `shaac_fixture_baseline` and the pre-existing Cron snapshot `public.shaac_fixture_cron_baseline` down to owner-only access, revokes their privileges from application/test roles, and enables RLS on them before provenance is recorded.
 5. It removes default `PUBLIC` function `EXECUTE`, revokes execution from `anon`, `service_role` and the three `shaac_test_*` roles, revokes internal/trigger-function execution from `authenticated`, and grants `authenticated` execution only on the reviewed baseline/lifecycle RPC allowlist (plus `is_admin()` for policy evaluation).
-6. It verifies **effective** privileges using `has_table_privilege()` and `has_function_privilege()` (which catch PUBLIC/inherited access) and checks `aclexplode()` for remaining `PUBLIC` ACL grants. It also checks policy/RLS flags and verifies that every SECURITY DEFINER harness function has an explicit search path whose first entry is `pg_catalog`, with no `pg_temp` or `$user` entry, and that application roles lack `CREATE` on `public`.
+6. It verifies **effective** privileges using `has_table_privilege()` and `has_function_privilege()` (which catch PUBLIC/inherited access) and checks `aclexplode()` for remaining `PUBLIC` ACL grants. It also requires each synthetic table to have **exactly one** policy: permissive (`polpermissive`), `FOR ALL`, scoped solely to `authenticated`, with deparsed `USING` and `WITH CHECK` expressions matching only a bare call to `public.is_admin()` (so `OR true` or additional policies are rejected). It verifies that every SECURITY DEFINER harness function has an explicit search path whose first entry is `pg_catalog`, with no `pg_temp` or `$user` entry, and that application roles lack `CREATE` on `public`.
 
 Admin, staff and unauthorised-user scenarios are preserved: the reviewed RPCs run as SECURITY DEFINER owner, and the test doubles continue to use `shaac.test_role` for their synthetic admin/staff/unauthorised decisions. The `authenticated` direct-`UPDATE` test runs with admin context so the RLS policy admits the row and the lifecycle status guard still rejects the update; `service_role` retains the narrow `SELECT, UPDATE` ACL needed for its separate bypass-RLS test.
 
@@ -97,7 +97,7 @@ What the file does, in order:
 
 1. **Phase 1 — transaction 1:** verifies database/role/version, Cron run logging and `cron.job_run_details`, relation/function/schema ownership, exact role provenance, and exact Cron identity (`jobid` matching `shaac_cron_jobid` plus jobname, schedule, trimmed command, `active=true`, `username=current_user`, and `database=current_database()`). It calls `cron.unschedule(jobid)` only for that verified ID, checks it is gone, and executes `COMMIT`.
 2. **Worker gate — separate autocommit statement after Phase 1:** checks `cron.log_run` is still on and fails if `cron.job_run_details` contains a row for the recorded `jobid` whose status is anything other than terminal `succeeded`/`failed` (explicitly including `starting`, `connecting`, `running`, `sending`, and NULL/unknown states). It also checks `pg_stat_activity` for any still-present lifecycle pg_cron worker backend (regardless of reported backend state). If worker state cannot be established, it fails closed; nothing destructive runs. Stale `running`/`starting` log rows or lingering worker backends require manual investigation, not deletion of run logs.
-3. **Phase 2 — separate transaction 2:** only after the worker gate passes, starts `BEGIN`, rechecks that the job did not reappear and no worker/run activity returned, and drops only verified harness objects in dependency order with default `RESTRICT` semantics (no `CASCADE`). It drops the locked snapshot/baseline tables, private schema (only when empty of unexpected relations/functions) and provenance-verified test roles last. Missing objects from partial failure are tolerated.
+3. **Phase 2 — separate transaction 2:** only after the worker gate passes, starts `BEGIN`, rechecks that the job did not reappear and no worker/run activity returned, and drops only verified harness objects in dependency order with default `RESTRICT` semantics (no `CASCADE`). It conditionally drops the two fixture policies (`"Admins have full access"`) before dropping `public.is_admin()`, then drops the locked snapshot/baseline tables, private schema (only when empty of unexpected relations/functions) and provenance-verified test roles last. Missing objects from partial failure are tolerated.
 
 Cleanup never drops native Supabase schemas (`auth`, `cron`, `public`, `storage`, etc.), never drops or alters extensions (including `pg_cron`), never touches pre-existing Cron jobs, and never touches the Membership project.
 
@@ -105,32 +105,36 @@ Cleanup never drops native Supabase schemas (`auth`, `cron`, `public`, `storage`
 
 `supabase_cleanup.sql` never inserts, updates or deletes migration-history rows. Its final block is read-only and only prints an advisory notice/warning. Physical cleanup and migration-history repair are separate operations requiring separate review.
 
-Before considering any CLI repair, run this **read-only** query through the verified SHAAC-Test connection:
+Before considering any CLI repair, run this **read-only** query through the verified SHAAC-Test connection. It deliberately searches by **both** migration name and version so mismatched names/versions are visible, and also displays the pg_cron setup record for verification:
 
 ```sql
 SELECT version, name
 FROM supabase_migrations.schema_migrations
-WHERE version IN ('20261225090000', '20261225100000')
+WHERE name IN ('event_lifecycle_foundation', 'registration_status_update_guard')
+   OR version IN ('20261227121517', '20261227121532', '20261227120936')
 ORDER BY version;
 ```
 
-Only the exact pairs below are lifecycle history candidates:
+The actual previously recorded SHAAC-Test remote pairs supplied by the technical reviewer are:
 
-- `('20261225090000', 'event_lifecycle_foundation')`
-- `('20261225100000', 'registration_status_update_guard')`
+- `('20261227121517', 'event_lifecycle_foundation')`
+- `('20261227121532', 'registration_status_update_guard')`
 
-Because this runner applies files with direct `psql`, normally **neither pair is present** and no history repair is needed. If a row has either lifecycle version with any other `name`, stop: do not recommend or run repair. Also inspect the full history read-only (and `supabase migration list --remote` while linked to SHAAC-Test) to distinguish real prior CLI-applied state from manually added records. Never mark a version `applied` when its objects were physically removed.
+The separate pg_cron setup migration record is version **`20261227120936`** and must remain untouched, along with every unrelated migration record. Repository filenames use prefixes `20261225090000` and `20261225100000`, but those filename prefixes are **not** the existing remote history versions to repair. The current runner applies SQL directly with `psql` and neither creates nor removes history records, so always inspect the live rows rather than assuming whether they exist.
 
-Only if exact matching rows are confirmed and removal of those two history markers is separately approved, run `supabase link --project-ref gcceqxblhmhwoxpitpgi` (never Membership), verify linkage, and run per verified version with `--remote`:
+If either lifecycle name appears under another version, or either target version appears with another name, stop: do not recommend or run repair. Also compare with `supabase migration list --remote` while linked to SHAAC-Test. Never mark a version `applied` when its objects were physically removed.
+
+Only if the exact SHAAC-Test version/name pairs above are verified and their history repair is separately approved, run `supabase link --project-ref gcceqxblhmhwoxpitpgi` (never Membership), re-verify the remote migration list, and run per verified lifecycle version:
 
 ```bash
-# Re-confirm supabase migration list --remote shows the intended project and rows first.
-supabase migration repair --status reverted 20261225090000 --remote
-supabase migration repair --status reverted 20261225100000 --remote
+# Confirm linkage and that neither repair targets 20261227120936 or unrelated rows.
+supabase migration list --remote
+supabase migration repair --status reverted 20261227121517 --remote
+supabase migration repair --status reverted 20261227121532 --remote
 supabase migration list --remote
 ```
 
-Run these separately from `supabase_cleanup.sql` and only after physical cleanup has committed. Do **not** run `supabase db push`, do not bulk-delete migration rows, and do not use date ranges or wildcard predicates. Every other history row—including the project's **pg_cron setup migration record** and all other non-lifecycle migrations—must remain untouched.
+Run these separately from `supabase_cleanup.sql` and only after physical cleanup has committed. Do **not** run `supabase db push`, do not bulk-delete migration rows, and do not use date ranges or wildcard predicates. Version `20261227120936` (the pg_cron setup record) and every other non-lifecycle history record must remain untouched.
 
 ## Status reporting
 
