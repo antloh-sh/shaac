@@ -1,3 +1,4 @@
+# Explicitly gated operational repair for the isolated SHAAC-Test project.
 name: Repair SHAAC-Test migration history
 
 on:
