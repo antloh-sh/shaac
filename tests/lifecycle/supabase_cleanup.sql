@@ -1,21 +1,32 @@
--- SHAAC-Test-only cleanup. No CASCADE. Run as postgres over verified direct TLS.
--- Every object is owner-checked before any destructive statement. DROP ... RESTRICT
--- semantics are retained: an unexpected dependency aborts the transaction.
+-- SHAAC-Test-only cleanup. No CASCADE. Run with default psql transaction mode
+-- (never psql -1 / --single-transaction): Phase 1 MUST commit separately before
+-- the worker gate and Phase 2 destructive transaction.
+\set ON_ERROR_STOP on
+
+-- ============================================================================
+-- PHASE 1: validate provenance, verify Cron run logging, and commit unschedule.
+-- ============================================================================
 BEGIN;
 
 DO $preflight$
 DECLARE
   n name;
   r record;
+  v_jobid bigint;
 BEGIN
   IF current_database()<>'postgres' OR current_user<>'postgres'
      OR current_setting('server_version_num')::int NOT BETWEEN 170000 AND 179999 THEN
     RAISE EXCEPTION 'Cleanup refused: wrong database, role or PostgreSQL version.';
   END IF;
+  IF current_setting('cron.log_run',true) IS DISTINCT FROM 'on'
+     OR to_regclass('cron.job') IS NULL
+     OR to_regclass('cron.job_run_details') IS NULL THEN
+    RAISE EXCEPTION 'Cleanup refused: Cron run logging or run-details catalog is unavailable; worker state cannot be established.';
+  END IF;
 
-  -- Exact fixture/migration relations. Missing objects are expected after partial failure.
   FOR n IN SELECT unnest(ARRAY[
-    'aac_events','event_registrations','shaac_fixture_baseline','event_lifecycle_history'
+    'aac_events','event_registrations','shaac_fixture_baseline','shaac_fixture_cron_baseline',
+    'event_lifecycle_history'
   ]::name[]) LOOP
     IF to_regclass(format('public.%I',n)) IS NOT NULL AND NOT EXISTS (
       SELECT 1 FROM pg_class c JOIN pg_namespace s ON s.oid=c.relnamespace
@@ -37,29 +48,17 @@ BEGIN
   END LOOP;
 
   FOR r IN SELECT * FROM (VALUES
-    ('public','is_admin',''),
-    ('public','is_staff_or_admin',''),
-    ('public','events_set_updated_at',''),
-    ('public','sync_aac_event_instants',''),
-    ('public','audit_aac_event_lifecycle',''),
-    ('public','guard_aac_event_lifecycle_transition',''),
-    ('public','prevent_event_lifecycle_history_mutation',''),
-    ('public','get_event_lifecycle_history',''),
-    ('public','guard_aac_event_soft_delete',''),
-    ('public','guard_event_registration_lifecycle',''),
-    ('public','_set_event_lifecycle',''),
-    ('public','publish_event',''),
-    ('public','close_event',''),
-    ('public','reopen_event',''),
-    ('public','cancel_event',''),
-    ('public','process_event_lifecycle',''),
-    ('public','guard_event_registration_status_update',''),
-    ('public','upsert_event',''),
-    ('public','register_for_event',''),
-    ('public','cancel_event_registration',''),
-    ('public','promote_waitlisted_member',''),
-    ('public','update_event_registration','')
-  ) AS x(s,n,unused) LOOP
+    ('public','is_admin'),('public','is_staff_or_admin'),
+    ('public','events_set_updated_at'),('public','sync_aac_event_instants'),
+    ('public','audit_aac_event_lifecycle'),('public','guard_aac_event_lifecycle_transition'),
+    ('public','prevent_event_lifecycle_history_mutation'),('public','get_event_lifecycle_history'),
+    ('public','guard_aac_event_soft_delete'),('public','guard_event_registration_lifecycle'),
+    ('public','_set_event_lifecycle'),('public','publish_event'),('public','close_event'),
+    ('public','reopen_event'),('public','cancel_event'),('public','process_event_lifecycle'),
+    ('public','guard_event_registration_status_update'),('public','upsert_event'),
+    ('public','register_for_event'),('public','cancel_event_registration'),
+    ('public','promote_waitlisted_member'),('public','update_event_registration')
+  ) AS x(s,n) LOOP
     IF EXISTS (SELECT 1 FROM pg_proc p JOIN pg_namespace s ON s.oid=p.pronamespace
       WHERE s.nspname=r.s AND p.proname=r.n AND pg_get_userbyid(p.proowner)<>current_user) THEN
       RAISE EXCEPTION 'Cleanup refused: function %.% has an unexpected owner.',r.s,r.n;
@@ -67,7 +66,6 @@ BEGIN
   END LOOP;
 
   -- Test-role provenance is mandatory whenever any harness role remains.
-  -- Compare OIDs and every recorded role attribute before any DROP ROLE.
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname IN
       ('shaac_test_admin','shaac_test_staff','shaac_test_unauthorised')) THEN
     IF to_regclass('public.shaac_fixture_baseline') IS NULL
@@ -119,51 +117,128 @@ BEGIN
     END IF;
   END IF;
 
-  -- Never unschedule a job unless it exactly matches the one the runner required
-  -- to be absent before migration execution.
+  -- Resolve provenance dynamically so cleanup also works after a partial run
+  -- that stopped before shaac_cron_jobid was added.
+  IF to_regclass('public.shaac_fixture_baseline') IS NOT NULL
+     AND EXISTS (SELECT 1 FROM information_schema.columns
+       WHERE table_schema='public' AND table_name='shaac_fixture_baseline'
+         AND column_name='shaac_cron_jobid') THEN
+    EXECUTE 'SELECT shaac_cron_jobid FROM public.shaac_fixture_baseline LIMIT 1' INTO v_jobid;
+  END IF;
+
   IF (SELECT count(*) FROM cron.job WHERE jobname='shaac-event-lifecycle-5min') > 1 THEN
     RAISE EXCEPTION 'Cleanup refused: duplicate lifecycle Cron job names.';
   END IF;
-  IF EXISTS (SELECT 1 FROM cron.job WHERE jobname='shaac-event-lifecycle-5min'
-    AND (schedule IS DISTINCT FROM '*/5 * * * *'
-      OR btrim(command) IS DISTINCT FROM 'select public.process_event_lifecycle();'
-      OR active IS DISTINCT FROM true OR username IS DISTINCT FROM current_user)) THEN
-    RAISE EXCEPTION 'Cleanup refused: lifecycle Cron job does not match expected harness-created identity.';
-  END IF;
-  IF EXISTS (SELECT 1 FROM cron.job WHERE jobname='shaac-event-lifecycle-5min') AND (
-    to_regclass('public.shaac_fixture_baseline') IS NULL
-    OR NOT EXISTS (SELECT 1 FROM information_schema.columns
-      WHERE table_schema='public' AND table_name='shaac_fixture_baseline'
-        AND column_name='shaac_cron_jobid')
-    OR NOT EXISTS (SELECT 1 FROM public.shaac_fixture_baseline b
-      JOIN cron.job j ON j.jobid=b.shaac_cron_jobid
-      WHERE j.jobname='shaac-event-lifecycle-5min')
+  IF v_jobid IS NOT NULL AND EXISTS (
+    SELECT 1 FROM cron.job WHERE jobid=v_jobid AND jobname<>'shaac-event-lifecycle-5min'
   ) THEN
-    RAISE EXCEPTION 'Cleanup refused: exact Cron job ID provenance is missing; no job will be unscheduled.';
+    RAISE EXCEPTION 'Cleanup refused: recorded Cron job ID now belongs to a different job name.';
+  END IF;
+  IF EXISTS (SELECT 1 FROM cron.job WHERE jobname='shaac-event-lifecycle-5min'
+    AND (jobid IS DISTINCT FROM v_jobid OR schedule IS DISTINCT FROM '*/5 * * * *'
+      OR btrim(command) IS DISTINCT FROM 'select public.process_event_lifecycle();'
+      OR active IS DISTINCT FROM true OR username IS DISTINCT FROM current_user
+      OR database IS DISTINCT FROM current_database())) THEN
+    RAISE EXCEPTION 'Cleanup refused: lifecycle Cron job does not match exact recorded job ID and configuration.';
   END IF;
 END
 $preflight$;
 
--- Cron is removed first, after exact identity validation above.
 DO $cron$
-DECLARE v_id bigint;
+DECLARE v_jobid bigint;
 BEGIN
-  IF to_regclass('public.shaac_fixture_baseline') IS NOT NULL THEN
-    SELECT j.jobid INTO v_id FROM cron.job j
-    JOIN public.shaac_fixture_baseline b ON b.shaac_cron_jobid=j.jobid
-    WHERE j.jobname='shaac-event-lifecycle-5min';
+  IF to_regclass('public.shaac_fixture_baseline') IS NOT NULL
+     AND EXISTS (SELECT 1 FROM information_schema.columns
+       WHERE table_schema='public' AND table_name='shaac_fixture_baseline'
+         AND column_name='shaac_cron_jobid') THEN
+    EXECUTE 'SELECT shaac_cron_jobid FROM public.shaac_fixture_baseline LIMIT 1' INTO v_jobid;
   END IF;
-  IF v_id IS NOT NULL THEN
-    IF NOT cron.unschedule(v_id) THEN RAISE EXCEPTION 'Could not unschedule verified SHAAC lifecycle job %.',v_id; END IF;
-    IF EXISTS (SELECT 1 FROM cron.job WHERE jobid=v_id) THEN
-      RAISE EXCEPTION 'Verified SHAAC lifecycle job % remains after unschedule.',v_id;
+  IF v_jobid IS NOT NULL THEN
+    IF EXISTS (SELECT 1 FROM cron.job WHERE jobid=v_jobid) THEN
+      IF NOT cron.unschedule(v_jobid) THEN
+        RAISE EXCEPTION 'Could not unschedule verified SHAAC lifecycle job %.',v_jobid;
+      END IF;
+      IF EXISTS (SELECT 1 FROM cron.job WHERE jobid=v_jobid OR jobname='shaac-event-lifecycle-5min') THEN
+        RAISE EXCEPTION 'Verified SHAAC lifecycle job % remains after unschedule.',v_jobid;
+      END IF;
     END IF;
   END IF;
 END
 $cron$;
 
+COMMIT; -- Mandatory separate commit of cron.unschedule.
+
+-- ============================================================================
+-- WORKER GATE: outside Phase 1 and before Phase 2 BEGIN. Fail closed on unknown
+-- logging/worker state. Active run-detail states include starting, connecting,
+-- running and sending; any matching live pg_cron backend also blocks cleanup.
+-- ============================================================================
+DO $worker_gate$
+DECLARE v_jobid bigint;
+BEGIN
+  IF current_setting('cron.log_run',true) IS DISTINCT FROM 'on'
+     OR to_regclass('cron.job_run_details') IS NULL THEN
+    RAISE EXCEPTION 'Worker gate refused: cron.log_run or cron.job_run_details unavailable.';
+  END IF;
+  IF to_regclass('public.shaac_fixture_baseline') IS NOT NULL
+     AND EXISTS (SELECT 1 FROM information_schema.columns
+       WHERE table_schema='public' AND table_name='shaac_fixture_baseline'
+         AND column_name='shaac_cron_jobid') THEN
+    EXECUTE 'SELECT shaac_cron_jobid FROM public.shaac_fixture_baseline LIMIT 1' INTO v_jobid;
+  END IF;
+  IF v_jobid IS NOT NULL AND EXISTS (
+    SELECT 1 FROM cron.job_run_details
+    WHERE jobid=v_jobid AND (status IS NULL OR status NOT IN ('succeeded','failed'))
+  ) THEN
+    RAISE EXCEPTION 'Worker gate refused: lifecycle job % still has an active/unknown run in cron.job_run_details (starting/connecting/running/sending). Investigate before cleanup; no rows were deleted here.',v_jobid;
+  END IF;
+  IF EXISTS (
+    SELECT 1 FROM pg_stat_activity
+    WHERE pid<>pg_backend_pid()
+      AND (backend_type='pg_cron worker' OR application_name='shaac-event-lifecycle-5min')
+      AND (application_name='shaac-event-lifecycle-5min'
+           OR query ILIKE '%process_event_lifecycle()%')
+  ) THEN
+    RAISE EXCEPTION 'Worker gate refused: a live pg_cron worker backend for the lifecycle job is still present in pg_stat_activity (state unknown or non-terminal). Re-run after it exits.';
+  END IF;
+END
+$worker_gate$;
+
+-- ============================================================================
+-- PHASE 2: separate destructive transaction. Re-check quiescence inside it too.
+-- ============================================================================
+BEGIN;
+
+DO $pre_destructive_recheck$
+DECLARE v_jobid bigint;
+BEGIN
+  IF to_regclass('public.shaac_fixture_baseline') IS NOT NULL
+     AND EXISTS (SELECT 1 FROM information_schema.columns
+       WHERE table_schema='public' AND table_name='shaac_fixture_baseline'
+         AND column_name='shaac_cron_jobid') THEN
+    EXECUTE 'SELECT shaac_cron_jobid FROM public.shaac_fixture_baseline LIMIT 1' INTO v_jobid;
+  END IF;
+  IF EXISTS (SELECT 1 FROM cron.job WHERE jobname='shaac-event-lifecycle-5min'
+             OR (v_jobid IS NOT NULL AND jobid=v_jobid)) THEN
+    RAISE EXCEPTION 'Phase 2 refused: lifecycle Cron job reappeared after Phase 1 commit.';
+  END IF;
+  IF v_jobid IS NOT NULL AND EXISTS (
+    SELECT 1 FROM cron.job_run_details
+    WHERE jobid=v_jobid AND (status IS NULL OR status NOT IN ('succeeded','failed'))
+  ) OR EXISTS (
+    SELECT 1 FROM pg_stat_activity
+    WHERE pid<>pg_backend_pid()
+      AND (backend_type='pg_cron worker' OR application_name='shaac-event-lifecycle-5min')
+      AND (application_name='shaac-event-lifecycle-5min'
+           OR query ILIKE '%process_event_lifecycle()%')
+  ) THEN
+    RAISE EXCEPTION 'Phase 2 refused: lifecycle worker activity appeared before destructive cleanup.';
+  END IF;
+END
+$pre_destructive_recheck$;
+
 -- Dependency order: triggers first; wrapper/trigger functions next; audit/marker
--- tables before the fixture parent tables; private schema last. No CASCADE.
+-- tables before fixture parent tables; private schema last. RESTRICT (no CASCADE).
 DO $triggers$
 BEGIN
   IF to_regclass('public.event_registrations') IS NOT NULL THEN
@@ -186,7 +261,6 @@ BEGIN
 END
 $triggers$;
 
--- Explicit signatures avoid broad name-based drops. RESTRICT is PostgreSQL's default.
 DROP FUNCTION IF EXISTS public.cancel_event_registration(uuid,text);
 DROP FUNCTION IF EXISTS public.promote_waitlisted_member(uuid);
 DROP FUNCTION IF EXISTS public.guard_event_registration_status_update();
@@ -213,11 +287,11 @@ DROP FUNCTION IF EXISTS public.is_staff_or_admin();
 DROP TABLE IF EXISTS public.event_lifecycle_history;
 DROP TABLE IF EXISTS shaac_private.registration_status_marker;
 DROP TABLE IF EXISTS shaac_private.event_lifecycle_context;
+DROP TABLE IF EXISTS public.shaac_fixture_cron_baseline;
 DROP TABLE IF EXISTS public.shaac_fixture_baseline;
 DROP TABLE IF EXISTS public.event_registrations;
 DROP TABLE IF EXISTS public.aac_events;
 
--- RESTRICT: any unexpected object in the private schema causes a safe failure.
 DO $schema$
 BEGIN
   IF to_regnamespace('shaac_private') IS NOT NULL THEN
@@ -232,10 +306,50 @@ BEGIN
 END
 $schema$;
 
--- Only roles created by this fixture are considered. DROP ROLE fails safely if
--- another object/grant/membership unexpectedly depends on one.
 DROP ROLE IF EXISTS shaac_test_unauthorised;
 DROP ROLE IF EXISTS shaac_test_staff;
 DROP ROLE IF EXISTS shaac_test_admin;
 
 COMMIT;
+
+-- Read-only migration-history advisory. Never DELETE from schema_migrations,
+-- never alter any other version (including the pg_cron setup migration record),
+-- and never run db push. Exact version/name verification gates CLI advice.
+DO $history_advisory$
+DECLARE
+  v_found integer := 0;
+  r record;
+BEGIN
+  IF to_regclass('supabase_migrations.schema_migrations') IS NULL THEN
+    RAISE NOTICE 'Migration history: supabase_migrations.schema_migrations is absent; no history repair is indicated.';
+    RETURN;
+  END IF;
+
+  SELECT count(*) INTO v_found FROM supabase_migrations.schema_migrations
+  WHERE (version='20261225090000' AND name='event_lifecycle_foundation')
+     OR (version='20261225100000' AND name='registration_status_update_guard');
+
+  IF EXISTS (
+    SELECT 1 FROM supabase_migrations.schema_migrations
+    WHERE version IN ('20261225090000','20261225100000')
+      AND (version,name) NOT IN (
+        ('20261225090000','event_lifecycle_foundation'),
+        ('20261225100000','registration_status_update_guard')
+      )
+  ) THEN
+    RAISE WARNING 'Migration history: lifecycle version exists with an unexpected name. Do NOT run CLI repair until investigated manually.';
+  ELSIF v_found > 0 THEN
+    FOR r IN
+      SELECT version,name FROM supabase_migrations.schema_migrations
+      WHERE (version='20261225090000' AND name='event_lifecycle_foundation')
+         OR (version='20261225100000' AND name='registration_status_update_guard')
+      ORDER BY version
+    LOOP
+      RAISE NOTICE 'Migration history: verified exact pair (%, %). Only after separate approval and confirming SHAAC-Test linkage: supabase migration repair --status reverted % --remote',r.version,r.name,r.version;
+    END LOOP;
+    RAISE NOTICE 'Migration history: never touch other rows (including pg_cron setup history) and never run db push.';
+  ELSE
+    RAISE NOTICE 'Migration history: no exact lifecycle history rows found (expected for direct psql application); no history repair is needed. Non-lifecycle/pg_cron records were not touched.';
+  END IF;
+END
+$history_advisory$;
