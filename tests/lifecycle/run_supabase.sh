@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Executable SHAAC-Test preparation/execution runner.
 # Preparation/execution runner for the dedicated SHAAC-Test project only.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
