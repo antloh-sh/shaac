@@ -1,0 +1,85 @@
+name: Repair SHAAC-Test migration history
+
+on:
+  push:
+    branches:
+      - ops/shaac-test-migration-history-repair
+    paths:
+      - .github/workflows/shaac-test-migration-history-repair.yml
+
+permissions:
+  contents: read
+
+jobs:
+  repair:
+    if: contains(github.event.head_commit.message, '[run-shaac-test-migration-repair]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      EXPECTED_PROJECT_REF: gcceqxblhmhwoxpitpgi
+      SUPABASE_DB_URL: ${{ secrets.SHAAC_TEST_DB_URL }}
+    steps:
+      - name: Validate explicit trigger and secret
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "${GITHUB_REF_NAME}" = "ops/shaac-test-migration-history-repair"
+          test -n "${SUPABASE_DB_URL:-}" || { echo "::error::Missing SHAAC_TEST_DB_URL repository secret"; exit 1; }
+          host="$(python -c 'import os,urllib.parse; print(urllib.parse.urlparse(os.environ["SUPABASE_DB_URL"]).hostname or "")')"
+          test "$host" = "db.${EXPECTED_PROJECT_REF}.supabase.co" || {
+            echo "::error::Database URL host does not match the approved SHAAC-Test project."
+            exit 1
+          }
+          echo "Target host verified: $host"
+      - name: Install PostgreSQL client and Supabase CLI
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client
+          curl -fsSL https://github.com/supabase/cli/releases/download/v2.75.0/supabase_linux_amd64.tar.gz -o /tmp/supabase.tar.gz
+          tar -xzf /tmp/supabase.tar.gz -C /tmp
+          sudo install /tmp/supabase /usr/local/bin/supabase
+          supabase --version
+      - name: Preflight migration history
+        shell: bash
+        run: |
+          set -euo pipefail
+          result="$(psql "$SUPABASE_DB_URL" -X -v ON_ERROR_STOP=1 -Atc "
+            SELECT
+              (SELECT count(*) FROM supabase_migrations.schema_migrations
+               WHERE version = '20261227121517' AND name = 'event_lifecycle_foundation') || '|' ||
+              (SELECT count(*) FROM supabase_migrations.schema_migrations
+               WHERE version = '20261227121532' AND name = 'registration_status_update_guard') || '|' ||
+              (SELECT count(*) FROM supabase_migrations.schema_migrations
+               WHERE version = '20261227120936' AND name = 'enable_pg_cron_for_shaac_test');
+          ")"
+          test "$result" = "1|1|1" || {
+            echo "::error::Unexpected migration history ($result); refusing to repair."
+            exit 1
+          }
+          echo "Preflight passed: both lifecycle records exist; pg_cron setup record exists."
+      - name: Repair only the two approved lifecycle versions
+        shell: bash
+        run: |
+          set -euo pipefail
+          supabase migration repair 20261227121517 20261227121532 \
+            --status reverted --db-url "$SUPABASE_DB_URL" --yes
+      - name: Verify final migration history
+        shell: bash
+        run: |
+          set -euo pipefail
+          result="$(psql "$SUPABASE_DB_URL" -X -v ON_ERROR_STOP=1 -Atc "
+            SELECT
+              (SELECT count(*) FROM supabase_migrations.schema_migrations
+               WHERE version = '20261227121517') || '|' ||
+              (SELECT count(*) FROM supabase_migrations.schema_migrations
+               WHERE version = '20261227121532') || '|' ||
+              (SELECT count(*) FROM supabase_migrations.schema_migrations
+               WHERE version = '20261227120936' AND name = 'enable_pg_cron_for_shaac_test');
+          ")"
+          test "$result" = "0|0|1" || {
+            echo "::error::Post-repair verification failed ($result)."
+            exit 1
+          }
+          echo "Verified: lifecycle records reverted; pg_cron setup record preserved."
