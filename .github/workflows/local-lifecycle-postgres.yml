@@ -1,0 +1,96 @@
+name: Local lifecycle PostgreSQL verification
+
+on:
+  push:
+    branches:
+      - antloh-sh-patch-1
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: shaac-local-lifecycle-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lifecycle:
+    name: Isolated local PostgreSQL lifecycle harness
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    services:
+      postgres:
+        image: postgres:17.12
+        env:
+          POSTGRES_DB: shaac_lifecycle_test_ci
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: local-ci-only-password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d shaac_lifecycle_test_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+
+    env:
+      SHAAC_TEST_DATABASE_URL: postgresql://postgres:local-ci-only-password@127.0.0.1:5432/shaac_lifecycle_test_ci
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install PostgreSQL client
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes postgresql-client
+
+      - name: Prepare local fixture and Stage 2B prerequisites
+        run: |
+          set -euo pipefail
+          psql "$SHAAC_TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f tests/lifecycle/fixture.sql
+          psql "$SHAAC_TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f supabase/migrations/20261225090000_event_lifecycle_foundation.sql
+          psql "$SHAAC_TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f supabase/migrations/20261225100000_registration_status_update_guard.sql
+          psql "$SHAAC_TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f tests/lifecycle/assertions.sql
+          psql "$SHAAC_TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f tests/lifecycle/registration_status_assertions.sql
+
+      - name: Execute Stage 2C SQL migration
+        id: stage2c_migration
+        run: |
+          set +e
+          psql "$SHAAC_TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f supabase/migrations/20261228120000_terminal_event_content_edit.sql
+          result=$?
+          if [ "$result" -eq 0 ]; then
+            echo "### Stage 2C SQL migration: PASS" >> "$GITHUB_STEP_SUMMARY"
+            echo "The migration was executed by PostgreSQL in the isolated local service." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "### Stage 2C SQL migration: FAIL (exit $result)" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$result"
+
+      - name: Run 18 Stage 2C acceptance tests
+        id: stage2c_acceptance
+        run: |
+          set +e
+          psql "$SHAAC_TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f tests/lifecycle/terminal_event_edit_assertions.sql
+          result=$?
+          if [ "$result" -eq 0 ]; then
+            echo "### Stage 2C behavioural acceptance tests: PASS" >> "$GITHUB_STEP_SUMMARY"
+            echo "All 18 numbered acceptance assertions completed successfully." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "### Stage 2C behavioural acceptance tests: FAIL (exit $result)" >> "$GITHUB_STEP_SUMMARY"
+            echo "The suite contains 18 numbered assertions; inspect this step's PostgreSQL output for the first failure." >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$result"
+
+      - name: Run remaining lifecycle regression checks
+        run: |
+          set -euo pipefail
+          psql "$SHAAC_TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f tests/lifecycle/advanced_assertions.sql
+          bash tests/lifecycle/concurrency.sh
+          echo "### Remaining lifecycle regression checks: PASS" >> "$GITHUB_STEP_SUMMARY"
+          echo "Advanced lifecycle assertions and separate-session concurrency checks completed." >> "$GITHUB_STEP_SUMMARY"
