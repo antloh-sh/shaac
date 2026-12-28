@@ -366,7 +366,7 @@ RETURNS TABLE (
 )
 LANGUAGE plpgsql STABLE SECURITY DEFINER
 SET search_path = public, pg_catalog
-AS $
+AS $legacy$
 BEGIN
     IF NOT public.is_staff_or_admin() THEN
         RAISE EXCEPTION 'Access denied: staff or admin role required';
@@ -384,7 +384,7 @@ BEGIN
       AND (include_past OR e.event_date >= (now() AT TIME ZONE 'Asia/Singapore')::date)
     ORDER BY e.event_date,e.start_time;
 END;
-$;
+$legacy$;
 
 CREATE FUNCTION public.get_event_registrations(p_event_id uuid)
 RETURNS TABLE (
@@ -395,7 +395,7 @@ RETURNS TABLE (
 )
 LANGUAGE plpgsql STABLE SECURITY DEFINER
 SET search_path = public, pg_catalog
-AS $
+AS $legacy$
 BEGIN
     IF NOT public.is_staff_or_admin() THEN
         RAISE EXCEPTION 'Access denied: staff or admin role required';
@@ -412,7 +412,7 @@ BEGIN
     ORDER BY CASE er.status WHEN 'Registered' THEN 1 WHEN 'Waitlisted' THEN 2 ELSE 3 END,
              er.created_at;
 END;
-$;
+$legacy$;
 
 CREATE FUNCTION public.export_event_registrations(p_event_id uuid)
 RETURNS TABLE (
@@ -424,7 +424,7 @@ RETURNS TABLE (
 )
 LANGUAGE plpgsql STABLE SECURITY DEFINER
 SET search_path = public, pg_catalog
-AS $
+AS $legacy$
 BEGIN
     IF NOT public.is_staff_or_admin() THEN
         RAISE EXCEPTION 'Access denied: staff or admin role required';
@@ -443,7 +443,7 @@ BEGIN
     ORDER BY CASE er.status WHEN 'Registered' THEN 1 WHEN 'Waitlisted' THEN 2 ELSE 3 END,
              er.created_at;
 END;
-$;
+$legacy$;
 
 REVOKE EXECUTE ON FUNCTION public.get_active_events(boolean),
     public.get_event_registrations(uuid),
