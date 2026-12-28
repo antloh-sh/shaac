@@ -7,6 +7,22 @@ CREATE TEMP TABLE terminal_edit_test_ids (
 );
 GRANT SELECT ON terminal_edit_test_ids TO authenticated, service_role;
 
+CREATE OR REPLACE FUNCTION public.fixture_fail_event_edit_history()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $
+BEGIN
+  IF NEW.edit_reason = 'force rollback' THEN
+    RAISE EXCEPTION 'fixture forced terminal edit audit failure';
+  END IF;
+  RETURN NEW;
+END;
+$;
+
+CREATE TRIGGER fixture_fail_event_edit_history
+BEFORE INSERT ON public.event_edit_history
+FOR EACH ROW EXECUTE FUNCTION public.fixture_fail_event_edit_history();
+
 DO $terminal_edit$
 DECLARE
   d date := (now() AT TIME ZONE 'Asia/Singapore')::date;
@@ -103,6 +119,23 @@ BEGIN
   IF (SELECT count(*) FROM public.event_edit_history WHERE event_id=c)<>n
      OR EXISTS(SELECT 1 FROM shaac_private.terminal_event_edit_marker WHERE event_id=c) THEN
     RAISE EXCEPTION 'Test 12 failed';
+  END IF;
+
+  -- 13 A failure after marker creation/consumption rolls back content,
+  -- the separate audit row and the marker in the same transaction.
+  SELECT description INTO old_desc FROM public.aac_events WHERE id=c;
+  SELECT count(*) INTO n FROM public.event_edit_history WHERE event_id=c;
+  BEGIN
+    PERFORM public.upsert_event_v2(c,'Rollback must preserve old content',d+6,'10:00','11:00','Venue',ARRAY['Adults'],NULL,10,false,NULL,false,false,NULL,'force rollback');
+    RAISE EXCEPTION 'Test 13 failed: forced audit failure did not abort the edit';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM='Test 13 failed: forced audit failure did not abort the edit' THEN RAISE; END IF;
+    IF SQLERRM <> 'fixture forced terminal edit audit failure' THEN RAISE; END IF;
+  END;
+  IF (SELECT description FROM public.aac_events WHERE id=c) IS DISTINCT FROM old_desc
+     OR (SELECT count(*) FROM public.event_edit_history WHERE event_id=c) <> n
+     OR EXISTS (SELECT 1 FROM shaac_private.terminal_event_edit_marker WHERE event_id=c) THEN
+    RAISE EXCEPTION 'Test 13 failed: rollback did not restore content/audit/marker state';
   END IF;
 
   -- 14 Draft creation and 15 Open editing remain supported.
