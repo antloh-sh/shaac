@@ -250,6 +250,11 @@ RESET ROLE;
 -- Verify marker and wrapper ACLs.
 DO $acl$
 BEGIN
+  IF (SELECT pg_get_userbyid(relowner) FROM pg_class WHERE oid='shaac_private.terminal_event_edit_marker'::regclass) <> 'postgres'
+     OR (SELECT pg_get_userbyid(relowner) FROM pg_class WHERE oid='public.event_edit_history'::regclass) <> 'postgres'
+     OR (SELECT pg_get_userbyid(proowner) FROM pg_proc WHERE oid='public.upsert_event_v2(uuid,text,date,time without time zone,time without time zone,text,text[],text,integer,boolean,timestamp with time zone,boolean,boolean,text,text)'::regprocedure) <> 'postgres' THEN
+    RAISE EXCEPTION 'Stage 2C ownership failure: expected postgres ownership of marker, audit table and wrapper.';
+  END IF;
   IF EXISTS (
     SELECT 1
     FROM unnest(ARRAY['anon','authenticated','service_role']::text[]) AS r(role_name)
