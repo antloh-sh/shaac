@@ -126,7 +126,7 @@ BEGIN
   -- 12 No-op creates no field-level or terminal-edit audit row and leaves no marker.
   SELECT count(*) INTO n FROM public.event_edit_history WHERE event_id=c;
   SELECT count(*) INTO v_change_history_count FROM public.event_change_history WHERE event_id=c;
-  PERFORM public.upsert_event_v2(c,'Closed corrected',d+6,'10:00','11:00','Venue corrected',ARRAY['Adults'],NULL,10,false,NULL,false,false,NULL,NULL);
+  PERFORM public.upsert_event_v2(c,' Closed corrected ',d+6,'10:00','11:00',' Venue corrected ',ARRAY['Adults'],'   ',10,false,NULL,false,false,NULL,NULL);
   IF (SELECT count(*) FROM public.event_edit_history WHERE event_id=c)<>n
      OR (SELECT count(*) FROM public.event_change_history WHERE event_id=c)<>v_change_history_count
      OR EXISTS(SELECT 1 FROM shaac_private.terminal_event_edit_marker WHERE event_id=c) THEN
