@@ -316,14 +316,24 @@ BEGIN
     IF p_id IS NOT NULL THEN
         -- Lock and re-read before inspecting lifecycle status or content. The
         -- lock remains held while the original upsert is called below.
-        SELECT e.*
-        INTO v_existing
+        PERFORM 1
         FROM public.aac_events e
         WHERE e.id = p_id
         FOR UPDATE;
 
         IF NOT FOUND THEN
             RAISE EXCEPTION 'Event not found.';
+        END IF;
+
+        -- Re-read only after the row lock is held. No concurrent transaction
+        -- can change lifecycle_status or the compared content before delegation.
+        SELECT e.*
+        INTO v_existing
+        FROM public.aac_events e
+        WHERE e.id = p_id;
+
+        IF NOT FOUND THEN
+            RAISE EXCEPTION 'Event not found after acquiring the row lock.';
         END IF;
 
         v_content_changed :=
