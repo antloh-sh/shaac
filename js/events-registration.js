@@ -1368,15 +1368,14 @@
                 const parsed = Date.parse(value);
                 return Number.isNaN(parsed) ? String(value) : parsed;
             };
-            const originalSuitable = [...(editingEventOrig.suitable_for || [])].sort();
-            const proposedSuitable = [...suitable].sort();
+            const originalSuitable = editingEventOrig.suitable_for || [];
             const hasContentChange =
                 description !== editingEventOrig.description ||
                 date !== editingEventOrig.event_date ||
                 normaliseTime(start) !== normaliseTime(editingEventOrig.start_time) ||
                 normaliseTime(end) !== normaliseTime(editingEventOrig.end_time) ||
                 venue !== editingEventOrig.venue ||
-                JSON.stringify(proposedSuitable) !== JSON.stringify(originalSuitable) ||
+                JSON.stringify(suitable) !== JSON.stringify(originalSuitable) ||
                 normaliseText(note) !== normaliseText(editingEventOrig.note) ||
                 Number(capacity) !== Number(editingEventOrig.max_capacity) ||
                 !!inBoundaryOnly !== !!editingEventOrig.in_boundary_only ||
