@@ -103,17 +103,22 @@ CREATE TABLE public.event_edit_history (
     edit_operation_id uuid NOT NULL UNIQUE,
     event_id uuid NOT NULL
         REFERENCES public.aac_events(id) ON DELETE RESTRICT,
-    changed_fields text[] NOT NULL
-        CHECK (cardinality(changed_fields) > 0),
+    field_name text NOT NULL
+        CHECK (length(btrim(field_name)) > 0),
+    old_value jsonb,
+    new_value jsonb,
     edit_reason text NOT NULL
         CHECK (edit_reason ~ '[^[:space:]]'),
     changed_by uuid NOT NULL,
-    changed_at timestamptz NOT NULL DEFAULT clock_timestamp()
+    changed_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    UNIQUE (edit_operation_id, field_name)
 );
 
 ALTER TABLE public.event_edit_history OWNER TO postgres;
 CREATE INDEX idx_event_edit_history_event_time
     ON public.event_edit_history(event_id, changed_at DESC);
+CREATE INDEX idx_event_edit_history_operation
+    ON public.event_edit_history(edit_operation_id);
 
 ALTER TABLE public.event_edit_history ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON TABLE public.event_edit_history
@@ -180,7 +185,6 @@ SET search_path = pg_catalog
 AS $$
 DECLARE
     v_marker shaac_private.terminal_event_edit_marker%ROWTYPE;
-    v_changed_fields text[] := ARRAY[]::text[];
 BEGIN
     IF ROW(
         OLD.description, OLD.event_date, OLD.start_time, OLD.end_time,
@@ -204,43 +208,6 @@ BEGIN
         RETURN NEW;
     END IF;
 
-    IF OLD.description IS DISTINCT FROM NEW.description THEN
-        v_changed_fields := array_append(v_changed_fields, 'description');
-    END IF;
-    IF OLD.event_date IS DISTINCT FROM NEW.event_date THEN
-        v_changed_fields := array_append(v_changed_fields, 'event_date');
-    END IF;
-    IF OLD.start_time IS DISTINCT FROM NEW.start_time THEN
-        v_changed_fields := array_append(v_changed_fields, 'start_time');
-    END IF;
-    IF OLD.end_time IS DISTINCT FROM NEW.end_time THEN
-        v_changed_fields := array_append(v_changed_fields, 'end_time');
-    END IF;
-    IF OLD.venue IS DISTINCT FROM NEW.venue THEN
-        v_changed_fields := array_append(v_changed_fields, 'venue');
-    END IF;
-    IF OLD.suitable_for IS DISTINCT FROM NEW.suitable_for THEN
-        v_changed_fields := array_append(v_changed_fields, 'suitable_for');
-    END IF;
-    IF OLD.note IS DISTINCT FROM NEW.note THEN
-        v_changed_fields := array_append(v_changed_fields, 'note');
-    END IF;
-    IF OLD.max_capacity IS DISTINCT FROM NEW.max_capacity THEN
-        v_changed_fields := array_append(v_changed_fields, 'max_capacity');
-    END IF;
-    IF OLD.in_boundary_only IS DISTINCT FROM NEW.in_boundary_only THEN
-        v_changed_fields := array_append(v_changed_fields, 'in_boundary_only');
-    END IF;
-    IF OLD.registration_closes_at IS DISTINCT FROM NEW.registration_closes_at THEN
-        v_changed_fields := array_append(v_changed_fields, 'registration_closes_at');
-    END IF;
-    IF OLD.event_start_at IS DISTINCT FROM NEW.event_start_at THEN
-        v_changed_fields := array_append(v_changed_fields, 'event_start_at');
-    END IF;
-    IF OLD.event_end_at IS DISTINCT FROM NEW.event_end_at THEN
-        v_changed_fields := array_append(v_changed_fields, 'event_end_at');
-    END IF;
-
     DELETE FROM shaac_private.terminal_event_edit_marker m
     WHERE m.transaction_id = txid_current()
       AND m.backend_pid = pg_backend_pid()
@@ -252,13 +219,32 @@ BEGIN
         RAISE EXCEPTION 'Terminal-event content changes require the authorised upsert_event_v2 RPC and a valid edit reason.';
     END IF;
 
+    -- One append-only row per changed protected field. This makes the
+    -- p_edit_reason audit independently field-level, while the original
+    -- event_change_history continues to retain p_change_reason.
     INSERT INTO public.event_edit_history (
-        edit_operation_id, event_id, changed_fields,
+        edit_operation_id, event_id, field_name, old_value, new_value,
         edit_reason, changed_by
-    ) VALUES (
-        v_marker.edit_operation_id, OLD.id, v_changed_fields,
+    )
+    SELECT
+        v_marker.edit_operation_id, OLD.id, changed.field_name,
+        changed.old_value, changed.new_value,
         v_marker.edit_reason, v_marker.actor_user_id
-    );
+    FROM (VALUES
+        ('description'::text, to_jsonb(OLD.description), to_jsonb(NEW.description), OLD.description IS DISTINCT FROM NEW.description),
+        ('event_date'::text, to_jsonb(OLD.event_date), to_jsonb(NEW.event_date), OLD.event_date IS DISTINCT FROM NEW.event_date),
+        ('start_time'::text, to_jsonb(OLD.start_time), to_jsonb(NEW.start_time), OLD.start_time IS DISTINCT FROM NEW.start_time),
+        ('end_time'::text, to_jsonb(OLD.end_time), to_jsonb(NEW.end_time), OLD.end_time IS DISTINCT FROM NEW.end_time),
+        ('venue'::text, to_jsonb(OLD.venue), to_jsonb(NEW.venue), OLD.venue IS DISTINCT FROM NEW.venue),
+        ('suitable_for'::text, to_jsonb(OLD.suitable_for), to_jsonb(NEW.suitable_for), OLD.suitable_for IS DISTINCT FROM NEW.suitable_for),
+        ('note'::text, to_jsonb(OLD.note), to_jsonb(NEW.note), OLD.note IS DISTINCT FROM NEW.note),
+        ('max_capacity'::text, to_jsonb(OLD.max_capacity), to_jsonb(NEW.max_capacity), OLD.max_capacity IS DISTINCT FROM NEW.max_capacity),
+        ('in_boundary_only'::text, to_jsonb(OLD.in_boundary_only), to_jsonb(NEW.in_boundary_only), OLD.in_boundary_only IS DISTINCT FROM NEW.in_boundary_only),
+        ('registration_closes_at'::text, to_jsonb(OLD.registration_closes_at), to_jsonb(NEW.registration_closes_at), OLD.registration_closes_at IS DISTINCT FROM NEW.registration_closes_at),
+        ('event_start_at'::text, to_jsonb(OLD.event_start_at), to_jsonb(NEW.event_start_at), OLD.event_start_at IS DISTINCT FROM NEW.event_start_at),
+        ('event_end_at'::text, to_jsonb(OLD.event_end_at), to_jsonb(NEW.event_end_at), OLD.event_end_at IS DISTINCT FROM NEW.event_end_at)
+    ) AS changed(field_name, old_value, new_value, is_changed)
+    WHERE changed.is_changed;
 
     RETURN NEW;
 END;
