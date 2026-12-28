@@ -30,6 +30,8 @@ DECLARE
   v jsonb; n bigint; old_desc text;
   v_lifecycle_before bigint;
   v_change_history_count bigint;
+  v_edit_operation_id uuid;
+  v_edit_field_count integer;
 BEGIN
   PERFORM set_config('shaac.test_role','admin',false);
   PERFORM set_config('request.jwt.claim.sub','11111111-1111-4111-8111-111111111111',false);
@@ -41,7 +43,7 @@ BEGIN
   IF v->>'status' <> 'Registered' THEN RAISE EXCEPTION 'Test 18 setup failed'; END IF;
   PERFORM public.close_event(c);
   SELECT count(*) INTO v_lifecycle_before FROM public.event_lifecycle_history WHERE event_id=c;
-  PERFORM public.upsert_event_v2(c,'Closed corrected',d+6,'10:00','11:00','Venue',ARRAY['Adults'],NULL,10,false,NULL,false,false,'Stage 1 reason unchanged','Terminal edit reason separate');
+  PERFORM public.upsert_event_v2(c,'Closed corrected',d+6,'10:00','11:00','Venue corrected',ARRAY['Adults'],NULL,10,false,NULL,false,false,'Stage 1 reason unchanged','Terminal edit reason separate');
   IF (SELECT lifecycle_status FROM public.aac_events WHERE id=c) <> 'Closed'
      OR (SELECT count(*) FROM public.event_lifecycle_history WHERE event_id=c) <> v_lifecycle_before THEN
     RAISE EXCEPTION 'Test 1/18 failed: content edit changed lifecycle status or added a lifecycle-transition audit.';
@@ -124,7 +126,7 @@ BEGIN
   -- 12 No-op creates no field-level or terminal-edit audit row and leaves no marker.
   SELECT count(*) INTO n FROM public.event_edit_history WHERE event_id=c;
   SELECT count(*) INTO v_change_history_count FROM public.event_change_history WHERE event_id=c;
-  PERFORM public.upsert_event_v2(c,'Closed corrected',d+6,'10:00','11:00','Venue',ARRAY['Adults'],NULL,10,false,NULL,false,false,NULL,NULL);
+  PERFORM public.upsert_event_v2(c,'Closed corrected',d+6,'10:00','11:00','Venue corrected',ARRAY['Adults'],NULL,10,false,NULL,false,false,NULL,NULL);
   IF (SELECT count(*) FROM public.event_edit_history WHERE event_id=c)<>n
      OR (SELECT count(*) FROM public.event_change_history WHERE event_id=c)<>v_change_history_count
      OR EXISTS(SELECT 1 FROM shaac_private.terminal_event_edit_marker WHERE event_id=c) THEN
@@ -179,8 +181,23 @@ BEGIN
     RAISE EXCEPTION 'Test 16 failed: p_change_reason was not passed unchanged';
   END IF;
 
-  -- 17 The two reasons remain independently auditable.
-  IF NOT EXISTS(
+  -- 17 Both reasons remain independent; one terminal edit records two
+  -- changed fields under one operation ID with exact old/new values.
+  SELECT edit_operation_id INTO v_edit_operation_id
+  FROM public.event_edit_history
+  WHERE event_id=c AND field_name='description'
+    AND edit_reason='Terminal edit reason separate'
+    AND old_value=to_jsonb('Closed original'::text)
+    AND new_value=to_jsonb('Closed corrected'::text);
+
+  SELECT count(*) INTO v_edit_field_count
+  FROM public.event_edit_history
+  WHERE event_id=c
+    AND edit_operation_id=v_edit_operation_id
+    AND edit_reason='Terminal edit reason separate';
+
+  IF v_edit_operation_id IS NULL OR v_edit_field_count <> 2
+     OR NOT EXISTS(
        SELECT 1 FROM public.event_change_history
        WHERE event_id=c AND field_name='description'
          AND reason='Stage 1 reason unchanged'
@@ -189,12 +206,21 @@ BEGIN
      )
      OR NOT EXISTS(
        SELECT 1 FROM public.event_edit_history
-       WHERE event_id=c AND edit_reason='Terminal edit reason separate'
+       WHERE event_id=c AND edit_operation_id=v_edit_operation_id
+         AND edit_reason='Terminal edit reason separate'
          AND field_name='description'
          AND old_value=to_jsonb('Closed original'::text)
          AND new_value=to_jsonb('Closed corrected'::text)
+     )
+     OR NOT EXISTS(
+       SELECT 1 FROM public.event_edit_history
+       WHERE event_id=c AND edit_operation_id=v_edit_operation_id
+         AND edit_reason='Terminal edit reason separate'
+         AND field_name='venue'
+         AND old_value=to_jsonb('Venue'::text)
+         AND new_value=to_jsonb('Venue corrected'::text)
      ) THEN
-    RAISE EXCEPTION 'Test 17 failed';
+    RAISE EXCEPTION 'Test 17 failed: two field audit rows do not share one operation/reason with correct old/new values, or Stage 1 reason was not retained.';
   END IF;
 
   -- 18 Lifecycle and registration rows/statuses are preserved.
