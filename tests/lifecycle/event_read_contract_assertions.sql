@@ -42,33 +42,32 @@ BEGIN
     v_draft := public.upsert_event(NULL,'2DA Draft visibility sentinel',d+20,'10:00','11:00','2DA Draft venue',ARRAY['Adults'],NULL,5,false,NULL,false,false,NULL);
     v_open := public.upsert_event(NULL,'2DA Open visibility sentinel',d+21,'10:00','11:00','2DA Open venue',ARRAY['Adults'],NULL,5,false,NULL,false,false,NULL);
     PERFORM public.publish_event(v_open);
+    -- A Cancelled registration on an otherwise Open event proves that history
+    -- detection counts cancelled rows without requiring an impossible Draft insert.
+    INSERT INTO public.event_registrations(event_id,nric,fullname,dateofbirth,status,cancellation_reason)
+    VALUES(v_open,'S1234567D','2DA Open Cancelled History','1980-01-01','Cancelled','Historical cancelled row');
 
     v_closed := public.upsert_event(NULL,'2DA Closed visibility sentinel',d+22,'10:00','11:00','2DA Closed venue',ARRAY['Adults'],NULL,5,false,NULL,false,false,NULL);
     PERFORM public.publish_event(v_closed);
+    INSERT INTO public.event_registrations(event_id,nric,fullname,dateofbirth,status)
+    VALUES(v_closed,'S1234568D','2DA Closed Resident','1980-01-01','Registered');
     PERFORM public.close_event(v_closed);
 
     v_completed := public.upsert_event(NULL,'2DA Completed visibility sentinel',d+23,'10:00','11:00','2DA Completed venue',ARRAY['Adults'],NULL,5,false,NULL,false,false,NULL);
     PERFORM public.publish_event(v_completed);
+    INSERT INTO public.event_registrations(event_id,nric,fullname,dateofbirth,status)
+    VALUES(v_completed,'S1234569D','2DA Completed Resident','1980-01-01','Registered');
     PERFORM public.upsert_event(v_completed,'2DA Completed visibility sentinel',d-2,'10:00','11:00','2DA Completed venue',ARRAY['Adults'],NULL,5,false,NULL,false,false,NULL);
     PERFORM public.process_event_lifecycle();
 
     v_cancelled := public.upsert_event(NULL,'2DA Cancelled visibility sentinel',d+24,'10:00','11:00','2DA Cancelled venue',ARRAY['Adults'],NULL,5,false,NULL,false,false,NULL);
     PERFORM public.publish_event(v_cancelled);
+    INSERT INTO public.event_registrations(event_id,nric,fullname,dateofbirth,status)
+    VALUES(v_cancelled,'S1234570D','2DA Cancelled Resident','1980-01-01','Registered');
     PERFORM public.cancel_event(v_cancelled,'Stage 2D-A fixture cancellation');
 
     v_deleted := public.upsert_event(NULL,'2DA Deleted Draft sentinel',d+25,'10:00','11:00','2DA Deleted venue',ARRAY['Adults'],NULL,5,false,NULL,false,false,NULL);
     UPDATE public.aac_events SET is_deleted=true WHERE id=v_deleted;
-
-    -- A cancelled row still constitutes registration history.
-    INSERT INTO public.event_registrations(event_id,nric,fullname,dateofbirth,status,cancellation_reason)
-    VALUES(v_draft,'S1234567D','2DA Draft History','1980-01-01','Cancelled','Historical cancelled row');
-
-    -- Staff-readable historical registrations for the three terminal statuses.
-    INSERT INTO public.event_registrations(event_id,nric,fullname,dateofbirth,status)
-    VALUES
-      (v_closed,'S1234568D','2DA Closed Resident','1980-01-01','Registered'),
-      (v_completed,'S1234569D','2DA Completed Resident','1980-01-01','Registered'),
-      (v_cancelled,'S1234570D','2DA Cancelled Resident','1980-01-01','Registered');
 
     -- Reopened event whose deadline has elapsed: the lifecycle RPC must enable override.
     v_override := public.upsert_event(NULL,'2DA Deadline override sentinel',d+26,'10:00','11:00','2DA Override venue',ARRAY['Adults'],NULL,5,false,clock_timestamp()+interval '2 days',false,false,NULL);
@@ -112,8 +111,8 @@ BEGIN
 
     -- has_registration_history includes Cancelled-only history.
     IF NOT (SELECT m.has_registration_history
-            FROM public.get_events_for_management(ARRAY['Draft'],NULL,100,0) m
-            WHERE m.id=v_draft) THEN
+            FROM public.get_events_for_management(ARRAY['Open'],NULL,100,0) m
+            WHERE m.id=v_open) THEN
         RAISE EXCEPTION 'Test 1b failed: Cancelled registration row was not counted as registration history.';
     END IF;
 
@@ -288,7 +287,7 @@ BEGIN
     -- Admin may inspect Draft registrations and Draft lifecycle history.
     PERFORM set_config('shaac.test_role','admin',false);
     PERFORM set_config('request.jwt.claim.sub','11111111-1111-4111-8111-111111111111',false);
-    IF (SELECT count(*) FROM public.get_event_registrations(v_draft))<>1
+    IF (SELECT count(*) FROM public.get_event_registrations(v_draft))<>0
        OR (SELECT count(*) FROM public.get_event_lifecycle_history(v_draft,NULL,50,0))<1 THEN
       RAISE EXCEPTION 'Test 18e failed: administrator Draft inspection was not preserved.';
     END IF;
