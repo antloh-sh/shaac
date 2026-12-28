@@ -60,6 +60,29 @@ CREATE TABLE public.aac_events (
   CONSTRAINT aac_events_time_order CHECK(end_time > start_time)
 );
 
+CREATE TABLE public.event_change_history (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  event_id uuid NOT NULL REFERENCES public.aac_events(id) ON DELETE RESTRICT,
+  change_operation_id uuid NOT NULL,
+  field_name text NOT NULL CHECK(length(btrim(field_name)) > 0),
+  old_value jsonb,
+  new_value jsonb,
+  reason text NOT NULL CHECK(length(btrim(reason)) > 0),
+  changed_by uuid NOT NULL,
+  changed_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX idx_event_change_history_event_time
+  ON public.event_change_history(event_id, changed_at DESC);
+CREATE INDEX idx_event_change_history_operation
+  ON public.event_change_history(change_operation_id);
+
+CREATE TABLE public.shaac_fixture_upsert_calls (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  event_id uuid,
+  change_reason text,
+  called_at timestamptz NOT NULL DEFAULT clock_timestamp()
+);
+
 CREATE TABLE public.event_registrations (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   event_id uuid NOT NULL REFERENCES public.aac_events(id) ON DELETE RESTRICT,
@@ -114,7 +137,7 @@ CREATE FUNCTION public.upsert_event(
  p_impact_reviewed boolean DEFAULT false, p_confirm_impact boolean DEFAULT false,
  p_change_reason text DEFAULT NULL
 ) RETURNS uuid LANGUAGE plpgsql SECURITY DEFINER SET search_path=public,pg_catalog AS $$
-DECLARE v_id uuid; v_started timestamptz;
+DECLARE v_id uuid; v_started timestamptz; v_old public.aac_events%ROWTYPE;
 BEGIN
  IF NOT public.is_admin() THEN RAISE EXCEPTION 'Access denied: admin role required'; END IF;
  IF p_id IS NULL THEN
@@ -124,8 +147,9 @@ BEGIN
      coalesce(p_max_capacity,999),coalesce(p_in_boundary_only,false),p_registration_closes_at)
    RETURNING id INTO v_id;
  ELSE
-   SELECT registration_started_at INTO v_started FROM public.aac_events WHERE id=p_id FOR UPDATE;
+   SELECT * INTO v_old FROM public.aac_events WHERE id=p_id FOR UPDATE;
    IF NOT FOUND THEN RAISE EXCEPTION 'Event not found'; END IF;
+   v_started := v_old.registration_started_at;
    IF v_started IS NOT NULL AND
       (p_event_date IS DISTINCT FROM (SELECT event_date FROM public.aac_events WHERE id=p_id)
        OR p_start_time IS DISTINCT FROM (SELECT start_time FROM public.aac_events WHERE id=p_id)
@@ -139,6 +163,16 @@ BEGIN
        AND NOT p_confirm_impact THEN RAISE EXCEPTION 'Impact confirmation required'; END IF;
      IF NULLIF(btrim(p_change_reason),'') IS NULL THEN RAISE EXCEPTION 'Change reason required'; END IF;
    END IF;
+   IF v_old.description IS DISTINCT FROM p_description THEN
+     INSERT INTO public.event_change_history(
+       event_id,change_operation_id,field_name,old_value,new_value,reason,changed_by
+     ) VALUES (
+       p_id,gen_random_uuid(),'description',to_jsonb(v_old.description),
+       to_jsonb(p_description),coalesce(nullif(btrim(p_change_reason),''),'Fixture default event change'),auth.uid()
+     );
+   END IF;
+   INSERT INTO public.shaac_fixture_upsert_calls(event_id,change_reason)
+   VALUES(p_id,p_change_reason);
    UPDATE public.aac_events SET description=p_description,event_date=p_event_date,
      start_time=p_start_time,end_time=p_end_time,venue=p_venue,suitable_for=p_suitable_for,
      note=p_note,max_capacity=p_max_capacity,in_boundary_only=p_in_boundary_only,
@@ -293,4 +327,6 @@ SELECT pg_get_functiondef('public.upsert_event(uuid,text,date,time without time 
 
 -- Local fixture permissions deliberately simulate direct UPDATE capability for
 -- authenticated administrators and service_role (which bypasses RLS in production).
+GRANT SELECT, UPDATE ON TABLE public.aac_events TO authenticated, service_role;
+GRANT SELECT ON TABLE public.event_change_history, public.shaac_fixture_upsert_calls TO authenticated, service_role;
 GRANT SELECT, UPDATE ON TABLE public.event_registrations TO authenticated, service_role;
