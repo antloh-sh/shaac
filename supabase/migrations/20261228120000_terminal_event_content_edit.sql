@@ -19,6 +19,27 @@ BEGIN
         RAISE EXCEPTION 'Stage 2C preflight failed: expected Stage 2B event/lifecycle objects are missing.';
     END IF;
 
+    -- Do not install the Stage 2C guard unless the independent Stage 2B
+    -- timestamp, lifecycle and soft-delete guards are already present.
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_trigger
+        WHERE tgrelid='public.aac_events'::regclass
+          AND tgname='trg_00_sync_aac_event_instants'
+          AND NOT tgisinternal
+    ) OR NOT EXISTS (
+        SELECT 1 FROM pg_trigger
+        WHERE tgrelid='public.aac_events'::regclass
+          AND tgname='trg_guard_aac_event_lifecycle_transition'
+          AND NOT tgisinternal
+    ) OR NOT EXISTS (
+        SELECT 1 FROM pg_trigger
+        WHERE tgrelid='public.aac_events'::regclass
+          AND tgname='trg_guard_aac_event_soft_delete'
+          AND NOT tgisinternal
+    ) THEN
+        RAISE EXCEPTION 'Stage 2C preflight failed: Stage 2B timestamp/lifecycle/soft-delete trigger set is incomplete.';
+    END IF;
+
     IF to_regprocedure(
         'public.upsert_event(uuid,text,date,time without time zone,time without time zone,text,text[],text,integer,boolean,timestamp with time zone,boolean,boolean,text)'
     ) IS NULL THEN
