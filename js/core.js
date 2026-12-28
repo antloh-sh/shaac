@@ -99,7 +99,7 @@ function updateDropLabel(inputId, labelId) {
         residentsFileDisplay:  'Tap to select DataListing-AACMembership CSV'
     };
     document.getElementById(labelId).innerText = f ? f.name : (fallbacks[labelId] || 'Tap to select a file');
-    document.getElementById(labelId).closest('.drop-zone').classList.toggle('selected', !!f);
+    document.getElementById(inputId).closest('.drop-zone').classList.toggle('selected', !!f);
 }
 
 let passwordVisibilityTimer = null;
