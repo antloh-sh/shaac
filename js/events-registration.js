@@ -23,6 +23,10 @@
     let regBoundaryState    = null;  // ...which becomes unknown (null) if the postal code is edited
     let regPostalAtFill     = '';
     let eventsAdminCache   = [];
+    let eventsPastCache    = [];
+    let eventsActiveSubTab = 'ev-sub-current';
+    let evCurrentRequestSeq = 0;
+    let evPastRequestSeq    = 0;
     let pendingRemoveEventId = null;
     let removeEventInProgress = false;
     let evRemoveLastFocus  = null;
@@ -123,7 +127,16 @@
         showMsg(text, type);
         notifyInline(regActiveSubTab === 'reg-sub-list' ? 'reg-list-feedback' : 'reg-feedback', text, type);
     }
-    function evNotify(text, type) { showMsg(text, type); notifyInline('ev-feedback', text, type); }
+    function evNotify(text, type) {
+        showMsg(text, type);
+        notifyInline('ev-feedback', text, type);
+        const listFbId = eventsActiveSubTab === 'ev-sub-past' ? 'ev-past-feedback' : 'ev-current-feedback';
+        const listFb = document.getElementById(listFbId);
+        if (listFb) {
+            listFb.textContent = text;
+            listFb.className = text ? `message ${type}` : 'message hidden';
+        }
+    }
     function friendlyError(msg) {
         if (msg === 'EVENT_ENDED')         return 'this event has already taken place';
         if (msg === 'EVENT_NOT_FOUND')     return 'this event is no longer available';
@@ -1172,7 +1185,7 @@
     function closesMinuteKey(iso) { return iso ? new Date(iso).toISOString().slice(0, 16) : null; }
 
     function impactReviewApplies() {
-        return !!(editingEventId && editingEventOrig && editingEventOrig.registration_started_at != null);
+        return !!(editingEventId && editingEventOrig && (editingEventOrig.registration_started_at != null || editingEventOrig.has_registration_history === true));
     }
 
     function impactReviewKeys(prop) {
@@ -1301,6 +1314,7 @@
     }
 
     async function saveEvent() {
+        if (currentUserRole !== 'admin') return evNotify('Only administrators can create or edit events.', 'error');
         const prop = getProposedEventValues();
         const { description, date, start, end, venue, closesIso, note, inBoundaryOnly } = prop;
         let capacity = prop.capacity;
@@ -1421,32 +1435,220 @@
         } finally { btn.disabled = false; }
     }
 
-    async function loadEventsAdmin() {
-        const listEl = document.getElementById('events-list');
-        const { data, error } = await supabaseClient.rpc('get_active_events', { include_past: document.getElementById('ev-show-past').checked });
-        if (error) { listEl.innerHTML = `<div class="message error">${sanitise(error.message)}</div>`; return; }
-        eventsAdminCache = data || [];
-        if (eventsAdminCache.length === 0) { listEl.innerHTML = '<div class="empty-state">No events yet.</div>'; return; }
-        listEl.innerHTML = eventsAdminCache.map(ev => {
+    // ───────── Events Management: three screens (Stage 2D-B) ─────────
+    function isEventAdmin() { return currentUserRole === 'admin'; }
+
+    function showEventsSubTabUI(id) {
+        ['ev-sub-new', 'ev-sub-current', 'ev-sub-past'].forEach(panelId => {
+            const panel = document.getElementById(panelId);
+            if (panel) panel.classList.toggle('hidden', panelId !== id);
+        });
+        [['ev-sub-new', 'ev-sub-new-btn'], ['ev-sub-current', 'ev-sub-current-btn'], ['ev-sub-past', 'ev-sub-past-btn']].forEach(([panelId, btnId]) => {
+            const btn = document.getElementById(btnId);
+            if (!btn) return;
+            const active = panelId === id;
+            btn.classList.toggle('active', active);
+            btn.setAttribute('aria-selected', active ? 'true' : 'false');
+        });
+    }
+
+    function applyEventsRoleAccess() {
+        const admin = isEventAdmin();
+        const newBtn = document.getElementById('ev-sub-new-btn');
+        const newPanel = document.getElementById('ev-sub-new');
+        const filterWrap = document.getElementById('ev-current-status-filter-wrap');
+        const subtitle = document.getElementById('ev-current-subtitle');
+        if (newBtn) newBtn.classList.toggle('hidden', !admin);
+        if (filterWrap) filterWrap.classList.toggle('hidden', !admin);
+        if (subtitle) subtitle.textContent = admin
+            ? 'Draft and Open events. Administrators can edit Draft or Open events and remove Draft events.'
+            : 'Open events only.';
+        if (!admin) {
+            const sel = document.getElementById('ev-current-status-filter');
+            if (sel) sel.value = 'Open';
+            if (editingEventId || editingEventOrig) resetEventForm();
+            if (eventsActiveSubTab === 'ev-sub-new' || (newPanel && !newPanel.classList.contains('hidden'))) {
+                eventsActiveSubTab = 'ev-sub-current';
+                showEventsSubTabUI('ev-sub-current');
+            }
+        }
+    }
+
+    function openEventsManagement() {
+        applyEventsRoleAccess();
+        if (!['ev-sub-current', 'ev-sub-past', 'ev-sub-new'].includes(eventsActiveSubTab) || (eventsActiveSubTab === 'ev-sub-new' && !isEventAdmin())) {
+            eventsActiveSubTab = 'ev-sub-current';
+        }
+        showEventsSubTabUI(eventsActiveSubTab);
+        if (eventsActiveSubTab === 'ev-sub-past') return loadPastEvents();
+        return loadEventsAdmin();
+    }
+
+    function switchEventsSubTab(id) {
+        if (!['ev-sub-new', 'ev-sub-current', 'ev-sub-past'].includes(id)) return false;
+        if (id === 'ev-sub-new' && !isEventAdmin()) {
+            // Staff can never open or use the creation screen, even via direct calls or DOM edits.
+            eventsActiveSubTab = 'ev-sub-current';
+            showEventsSubTabUI('ev-sub-current');
+            resetEventForm();
+            evNotify('New Event Creation is available to administrators only.', 'warn');
+            loadEventsAdmin();
+            return false;
+        }
+        eventsActiveSubTab = id;
+        showEventsSubTabUI(id);
+        if (id === 'ev-sub-current') loadEventsAdmin();
+        else if (id === 'ev-sub-past') loadPastEvents();
+        return true;
+    }
+
+    function lifecycleChip(status) {
+        const label = status || 'Unknown';
+        const cls = { Draft: 'chip-draft', Open: 'chip-open', Closed: 'chip-closed', Completed: 'chip-completed', Cancelled: 'chip-cancelled' }[label] || 'chip-none';
+        return `<span class="chip ${cls}">${sanitise(label)}</span>`;
+    }
+
+    function currentStatusFilterValue() {
+        if (!isEventAdmin()) return 'Open';
+        const sel = document.getElementById('ev-current-status-filter');
+        return sel ? sel.value : 'all';
+    }
+
+    // Defence in depth on top of the RPC's role/status/is_deleted enforcement.
+    function isEventVisibleInCurrentList(ev, filterValue) {
+        if (!ev || ev.is_deleted) return false;
+        if (!isEventAdmin()) return ev.lifecycle_status === 'Open';
+        if (ev.lifecycle_status !== 'Draft' && ev.lifecycle_status !== 'Open') return false;
+        if (filterValue === 'Draft') return ev.lifecycle_status === 'Draft';
+        if (filterValue === 'Open') return ev.lifecycle_status === 'Open';
+        return true;
+    }
+
+    function isEventVisibleInPastList(ev) {
+        return !!ev && !ev.is_deleted && ['Closed', 'Completed', 'Cancelled'].includes(ev.lifecycle_status);
+    }
+
+    function renderManagementEventCards(rows, screen) {
+        return rows.map(ev => {
             const chips = (ev.suitable_for || []).map(s => `<span class="chip chip-none">${sanitise(s)}</span>`).join('');
             const closes = ev.registration_closes_at ? `⏰ Closes ${fmtSGT(ev.registration_closes_at)} SGT` : '⏰ No closing date';
-            return `<div class="reg-card">
-                <strong>${sanitise(ev.description)}</strong>${isPastEvent(ev) ? ' <span class="chip chip-cancelled">Past</span>' : ''}
+            let actions = '';
+            if (screen === 'current' && isEventAdmin() && UUID_RE.test(ev.id)) {
+                const canEdit = !ev.lifecycle_status || ev.lifecycle_status === 'Draft' || ev.lifecycle_status === 'Open';
+                const editBtn = canEdit ? `<button type="button" style="background:#8b5cf6;" onclick="editEvent('${ev.id}')">Edit</button>` : '';
+                // Database guard only permits soft-deleting Draft events (Stage 2D-B scope).
+                const removeBtn = ev.lifecycle_status === 'Draft'
+                    ? `<button type="button" style="background:#dc2626;" onclick="deleteEvent('${ev.id}')">Remove</button>` : '';
+                if (editBtn || removeBtn) actions = `<div class="reg-actions">${editBtn}${removeBtn}</div>`;
+            }
+            const readonlyNote = screen === 'past'
+                ? `<div class="ev-readonly-note">Read-only historical record${ev.has_registration_history ? ' · Registration history retained' : ''}</div>` : '';
+            return `<div class="reg-card ev-card" data-lifecycle="${sanitise(ev.lifecycle_status || '')}">
+                <div class="ev-card-head"><span class="ev-card-title">${sanitise(ev.description)}</span>${lifecycleChip(ev.lifecycle_status)}</div>
                 <div class="sub">${sanitise(fmtEventDate(ev.event_date))} · ${sanitise(fmtTime(ev.start_time))}-${sanitise(fmtTime(ev.end_time))} · ${sanitise(ev.venue)}</div>
-                <div class="sub">${sanitise(capacityText(ev))}${ev.waitlisted_count > 0 ? ' · ' + sanitise(String(ev.waitlisted_count)) + ' waitlisted' : ''}</div>
+                <div class="sub">${sanitise(capacityText(ev))}${Number(ev.waitlisted_count) > 0 ? ' · ' + sanitise(String(ev.waitlisted_count)) + ' waitlisted' : ''}</div>
                 <div class="sub">${sanitise(closes)}</div>
                 <div style="margin-top:6px;">${eventTypeChip(ev)}${chips}</div>
                 ${ev.note ? `<div class="sub">📝 ${sanitise(ev.note)}</div>` : ''}
-                ${UUID_RE.test(ev.id) ? `<div class="reg-actions">
-                    <button style="background:#8b5cf6;" onclick="editEvent('${ev.id}')">Edit</button>
-                    <button style="background:#dc2626;" onclick="deleteEvent('${ev.id}')">Remove</button></div>` : ''}
+                ${readonlyNote}
+                ${actions ? `<div class="ev-card-actions">${actions}</div>` : ''}
             </div>`;
         }).join('');
     }
 
+    function setEvListFeedback(elId, text, type) {
+        const el = document.getElementById(elId);
+        if (!el) return;
+        el.textContent = text || '';
+        el.className = text ? `message ${type}` : 'message hidden';
+    }
+
+    async function loadEventsAdmin() {
+        const listEl = document.getElementById('events-list');
+        const refreshBtn = document.getElementById('ev-current-refresh-btn');
+        const filterValue = currentStatusFilterValue();
+        const searchEl = document.getElementById('ev-current-search');
+        const term = searchEl ? searchEl.value.trim() : '';
+        const statuses = !isEventAdmin()
+            ? ['Open']
+            : (filterValue === 'Draft' ? ['Draft'] : (filterValue === 'Open' ? ['Open'] : ['Draft', 'Open']));
+        const request = ++evCurrentRequestSeq;
+        if (refreshBtn) refreshBtn.disabled = true;
+        setEvListFeedback('ev-current-feedback', 'Loading current events...', 'warn');
+        listEl.innerHTML = '<div class="empty-state">Loading current events…</div>';
+
+        try {
+            const { data, error } = await supabaseClient.rpc('get_events_for_management', {
+                p_lifecycle_statuses: statuses, p_search: term || null, p_limit: 100, p_offset: 0
+            });
+            if (request !== evCurrentRequestSeq) return null;
+            if (error) throw error;
+            if (!Array.isArray(data)) throw new Error('Unexpected event list response.');
+            eventsAdminCache = data.filter(ev => isEventVisibleInCurrentList(ev, filterValue));
+            listEl.innerHTML = eventsAdminCache.length
+                ? renderManagementEventCards(eventsAdminCache, 'current')
+                : `<div class="empty-state">${term || filterValue !== 'all' ? 'No current events match your search or filter.' : (isEventAdmin() ? 'No Draft or Open events yet.' : 'No Open events right now.')}</div>`;
+            setEvListFeedback('ev-current-feedback', '', '');
+            return true;
+        } catch (err) {
+            if (request !== evCurrentRequestSeq) return null;
+            eventsAdminCache = [];
+            const msg = 'Could not load current events: ' + ((err && err.message) || 'unexpected error') + '.';
+            listEl.innerHTML = `<div class="message error">${sanitise(msg)}</div>`;
+            setEvListFeedback('ev-current-feedback', msg, 'error');
+            return false;
+        } finally {
+            if (request === evCurrentRequestSeq && refreshBtn) refreshBtn.disabled = false;
+        }
+    }
+
+    async function loadPastEvents() {
+        const listEl = document.getElementById('events-past-list');
+        const refreshBtn = document.getElementById('ev-past-refresh-btn');
+        const searchEl = document.getElementById('ev-past-search');
+        const term = searchEl ? searchEl.value.trim() : '';
+        const statuses = ['Closed', 'Completed', 'Cancelled'];
+        const request = ++evPastRequestSeq;
+        if (refreshBtn) refreshBtn.disabled = true;
+        setEvListFeedback('ev-past-feedback', 'Loading past events...', 'warn');
+        listEl.innerHTML = '<div class="empty-state">Loading past events…</div>';
+
+        try {
+            const { data, error } = await supabaseClient.rpc('get_events_for_management', {
+                p_lifecycle_statuses: statuses, p_search: term || null, p_limit: 100, p_offset: 0
+            });
+            if (request !== evPastRequestSeq) return null;
+            if (error) throw error;
+            if (!Array.isArray(data)) throw new Error('Unexpected event list response.');
+            eventsPastCache = data.filter(isEventVisibleInPastList);
+            listEl.innerHTML = eventsPastCache.length
+                ? renderManagementEventCards(eventsPastCache, 'past')
+                : `<div class="empty-state">${term ? 'No past events match your search.' : 'No Closed, Completed or Cancelled events yet.'}</div>`;
+            setEvListFeedback('ev-past-feedback', '', '');
+            return true;
+        } catch (err) {
+            if (request !== evPastRequestSeq) return null;
+            eventsPastCache = [];
+            const msg = 'Could not load past events: ' + ((err && err.message) || 'unexpected error') + '.';
+            listEl.innerHTML = `<div class="message error">${sanitise(msg)}</div>`;
+            setEvListFeedback('ev-past-feedback', msg, 'error');
+            return false;
+        } finally {
+            if (request === evPastRequestSeq && refreshBtn) refreshBtn.disabled = false;
+        }
+    }
+
     function editEvent(id) {
+        if (!isEventAdmin()) {
+            evNotify('Only administrators can edit events.', 'error');
+            return false;
+        }
         const ev = eventsAdminCache.find(e => e.id === id);
-        if (!ev) return;
+        if (!ev) return false;
+        if (ev.lifecycle_status && ev.lifecycle_status !== 'Draft' && ev.lifecycle_status !== 'Open') {
+            evNotify('Only Draft and Open events can be edited from Current Events.', 'error');
+            return false;
+        }
         editingEventId = id;
         editingEventOrig = Object.assign({}, ev);
         document.getElementById('ev-description').value = ev.description || '';
@@ -1463,6 +1665,8 @@
         document.getElementById('ev-closes').value = isoToSgtInput(ev.registration_closes_at);
         resetImpactReviewState();
         renderSuitableCheckboxes(ev.suitable_for || []);
+        eventsActiveSubTab = 'ev-sub-new';
+        showEventsSubTabUI('ev-sub-new');
         refreshEventImpactReview();
         document.getElementById('ev-form-title').textContent = 'Edit event';
         document.getElementById('ev-save-btn').textContent = 'Save changes';
@@ -1470,6 +1674,7 @@
         document.getElementById('ev-feedback').classList.add('hidden');
         const title = document.getElementById('ev-form-title');
         if (title.scrollIntoView) title.scrollIntoView({ block: 'start', behavior: 'smooth' });
+        return true;
     }
 
     function setEventRemovalError(message) {
@@ -1480,7 +1685,7 @@
     }
 
     function focusEventsList() {
-        const listEl = document.getElementById('events-list');
+        const listEl = document.getElementById(eventsActiveSubTab === 'ev-sub-past' ? 'events-past-list' : 'events-list');
         if (listEl && typeof listEl.focus === 'function') listEl.focus();
     }
 
@@ -1517,7 +1722,15 @@
     function deleteEvent(id) {
         const modal = document.getElementById('ev-remove-modal');
         if (!modal || removeEventInProgress) return;
+        if (!isEventAdmin()) {
+            evNotify('Only administrators can remove events.', 'error');
+            return;
+        }
         const ev = id ? eventsAdminCache.find(e => e.id === id) : null;
+        if (ev && ev.lifecycle_status && ev.lifecycle_status !== 'Draft') {
+            evNotify('Only Draft events can be removed.', 'error');
+            return;
+        }
         if (!ev || !UUID_RE.test(ev.id)) {
             evNotify('This event could not be found. Please refresh the event list and try again.', 'error');
             return;
@@ -1549,7 +1762,7 @@
         if (!modal || modal.classList.contains('hidden')) return;
         const id = pendingRemoveEventId;
         const ev = id ? eventsAdminCache.find(e => e.id === id) : null;
-        if (!id || !ev || !UUID_RE.test(id)) {
+        if (!isEventAdmin() || (ev && ev.lifecycle_status && ev.lifecycle_status !== 'Draft') || !id || !ev || !UUID_RE.test(id)) {
             hideEventRemovalModal(true);
             evNotify('This event is no longer in the current event list. No removal request was sent.', 'error');
             return;
