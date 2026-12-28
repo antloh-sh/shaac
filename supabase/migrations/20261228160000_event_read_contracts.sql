@@ -20,6 +20,8 @@ DECLARE
     v_proc oid;
     v_result text;
     v_expected text;
+    v_admin_helper_owner name;
+    v_staff_helper_owner name;
 BEGIN
     IF to_regclass('public.aac_events') IS NULL
        OR to_regclass('public.event_registrations') IS NULL
@@ -45,7 +47,19 @@ BEGIN
         END IF;
     END LOOP;
 
-    IF NOT EXISTS (
+    IF EXISTS (
+        SELECT required.column_name
+        FROM unnest(ARRAY[
+            'id','event_id','nric','fullname','dateofbirth','gender','contactnumber',
+            'postalcode','dietaryrequirement','comments','status','cancellation_reason',
+            'outside_boundary','membershipstatus','householdid','created_at','promoted_at'
+        ]) AS required(column_name)
+        WHERE NOT EXISTS (
+            SELECT 1 FROM information_schema.columns c
+            WHERE c.table_schema='public' AND c.table_name='event_registrations'
+              AND c.column_name=required.column_name
+        )
+    ) OR NOT EXISTS (
         SELECT 1 FROM information_schema.columns
         WHERE table_schema='public' AND table_name='event_registrations'
           AND column_name='event_id' AND data_type='uuid'
@@ -54,10 +68,21 @@ BEGIN
         WHERE table_schema='public' AND table_name='event_registrations'
           AND column_name='status' AND data_type='text'
     ) THEN
-        RAISE EXCEPTION 'Stage 2D-A preflight failed: event_registrations.event_id/status contract is missing or incompatible.';
+        RAISE EXCEPTION 'Stage 2D-A preflight failed: event_registrations is missing one or more columns/types used by the preserved read contract.';
     END IF;
 
-    IF NOT EXISTS (
+    IF EXISTS (
+        SELECT required.column_name
+        FROM unnest(ARRAY[
+            'id','event_id','previous_status','new_status','changed_at',
+            'actor_type','actor_user_id','reason'
+        ]) AS required(column_name)
+        WHERE NOT EXISTS (
+            SELECT 1 FROM information_schema.columns c
+            WHERE c.table_schema='public' AND c.table_name='event_lifecycle_history'
+              AND c.column_name=required.column_name
+        )
+    ) OR NOT EXISTS (
         SELECT 1 FROM information_schema.columns
         WHERE table_schema='public' AND table_name='event_lifecycle_history'
           AND column_name='event_id' AND data_type='uuid'
@@ -66,7 +91,7 @@ BEGIN
         WHERE table_schema='public' AND table_name='event_lifecycle_history'
           AND column_name='changed_at' AND data_type='timestamp with time zone'
     ) THEN
-        RAISE EXCEPTION 'Stage 2D-A preflight failed: event_lifecycle_history contract is incomplete.';
+        RAISE EXCEPTION 'Stage 2D-A preflight failed: event_lifecycle_history is missing one or more columns/types used by the preserved history contract.';
     END IF;
 
     IF to_regprocedure('auth.uid()') IS NULL
@@ -81,6 +106,21 @@ BEGIN
        OR NOT (SELECT prosecdef FROM pg_proc WHERE oid=to_regprocedure('public.is_admin()'))
        OR NOT (SELECT prosecdef FROM pg_proc WHERE oid=to_regprocedure('public.is_staff_or_admin()')) THEN
         RAISE EXCEPTION 'Stage 2D-A preflight failed: auth/role helper return types or SECURITY DEFINER contract differ from the approved baseline.';
+    END IF;
+
+    SELECT pg_get_userbyid(p.proowner)::name INTO v_admin_helper_owner
+    FROM pg_proc p WHERE p.oid=to_regprocedure('public.is_admin()');
+    SELECT pg_get_userbyid(p.proowner)::name INTO v_staff_helper_owner
+    FROM pg_proc p WHERE p.oid=to_regprocedure('public.is_staff_or_admin()');
+    IF v_admin_helper_owner IN ('anon','authenticated','service_role')
+       OR v_staff_helper_owner IN ('anon','authenticated','service_role')
+       OR pg_has_role('anon',v_admin_helper_owner,'MEMBER')
+       OR pg_has_role('authenticated',v_admin_helper_owner,'MEMBER')
+       OR pg_has_role('service_role',v_admin_helper_owner,'MEMBER')
+       OR pg_has_role('anon',v_staff_helper_owner,'MEMBER')
+       OR pg_has_role('authenticated',v_staff_helper_owner,'MEMBER')
+       OR pg_has_role('service_role',v_staff_helper_owner,'MEMBER') THEN
+        RAISE EXCEPTION 'Stage 2D-A preflight failed: role helper SECURITY DEFINER owner is not a trusted database role.';
     END IF;
 
     -- Existing callable contracts must match exactly before CREATE OR REPLACE.
