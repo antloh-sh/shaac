@@ -1361,7 +1361,11 @@
         // locked, current row is Closed, Completed or Cancelled.
         let editReason = null;
         if (editingEventId && editingEventOrig) {
-            const normaliseTime = value => String(value || '').slice(0, 5);
+            const normaliseTime = value => {
+                const parts = String(value || '').split(':');
+                if (parts.length < 2) return String(value || '');
+                return (Number(parts[0]) * 3600) + (Number(parts[1]) * 60) + Number(parts[2] || 0);
+            };
             const normaliseText = value => String(value || '');
             const normaliseTimestamp = value => {
                 if (value === null || value === undefined || value === '') return null;
