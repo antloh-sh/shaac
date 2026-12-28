@@ -12,6 +12,11 @@ DECLARE
         'event_start_at','event_end_at','lifecycle_status'
     ];
     v_missing text[];
+    v_upsert_oid oid;
+    v_upsert_owner text;
+    v_upsert_secdef boolean;
+    v_upsert_config text[];
+    v_upsert_result text;
 BEGIN
     IF to_regclass('public.aac_events') IS NULL
        OR to_regclass('public.event_change_history') IS NULL
@@ -40,10 +45,34 @@ BEGIN
         RAISE EXCEPTION 'Stage 2C preflight failed: Stage 2B timestamp/lifecycle/soft-delete trigger set is incomplete.';
     END IF;
 
-    IF to_regprocedure(
+    v_upsert_oid := to_regprocedure(
         'public.upsert_event(uuid,text,date,time without time zone,time without time zone,text,text[],text,integer,boolean,timestamp with time zone,boolean,boolean,text)'
-    ) IS NULL THEN
+    );
+    IF v_upsert_oid IS NULL THEN
         RAISE EXCEPTION 'Stage 2C preflight failed: the existing 14-argument upsert_event is missing.';
+    END IF;
+
+    SELECT pg_get_userbyid(p.proowner), p.prosecdef, p.proconfig,
+           pg_get_function_result(p.oid)
+    INTO v_upsert_owner, v_upsert_secdef, v_upsert_config, v_upsert_result
+    FROM pg_proc p
+    WHERE p.oid = v_upsert_oid;
+
+    IF v_upsert_owner IS DISTINCT FROM 'postgres'
+       OR v_upsert_secdef IS DISTINCT FROM true
+       OR v_upsert_result IS DISTINCT FROM 'uuid'
+       OR NOT EXISTS (
+           SELECT 1
+           FROM unnest(COALESCE(v_upsert_config, ARRAY[]::text[])) AS c(setting)
+           WHERE replace(c.setting, ' ', '') = 'search_path=pg_catalog,public'
+       ) THEN
+        RAISE EXCEPTION 'Stage 2C preflight failed: the existing upsert_event owner, SECURITY DEFINER setting, result type or search_path differs from the approved baseline.';
+    END IF;
+
+    IF NOT has_function_privilege('authenticated', v_upsert_oid, 'EXECUTE')
+       OR has_function_privilege('anon', v_upsert_oid, 'EXECUTE')
+       OR has_function_privilege('service_role', v_upsert_oid, 'EXECUTE') THEN
+        RAISE EXCEPTION 'Stage 2C preflight failed: the existing upsert_event EXECUTE grants differ from the approved baseline.';
     END IF;
 
     SELECT array_agg(x.column_name ORDER BY x.column_name)
