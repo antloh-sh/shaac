@@ -60,7 +60,16 @@ BEGIN
     END IF;
 
     IF to_regclass('public.event_edit_history') IS NOT NULL
-       OR to_regclass('shaac_private.terminal_event_edit_marker') IS NOT NULL THEN
+       OR to_regclass('shaac_private.terminal_event_edit_marker') IS NOT NULL
+       OR to_regprocedure('shaac_private.prevent_event_edit_history_mutation()') IS NOT NULL
+       OR to_regprocedure('shaac_private.guard_terminal_event_content_edit()') IS NOT NULL
+       OR to_regprocedure('public.upsert_event_v2(uuid,text,date,time without time zone,time without time zone,text,text[],text,integer,boolean,timestamp with time zone,boolean,boolean,text,text)') IS NOT NULL
+       OR EXISTS (
+           SELECT 1 FROM pg_trigger
+           WHERE tgrelid='public.aac_events'::regclass
+             AND tgname='trg_10_guard_terminal_event_content'
+             AND NOT tgisinternal
+       ) THEN
         RAISE EXCEPTION 'Stage 2C preflight failed: one or more Stage 2C objects already exist; inspect before retrying.';
     END IF;
 END;
@@ -115,7 +124,7 @@ REVOKE ALL ON TABLE shaac_private.terminal_event_edit_marker
 
 -- Defense in depth: application roles have no write/truncate grants, and even
 -- privileged non-owner SQL paths cannot mutate or truncate the append-only log.
-CREATE OR REPLACE FUNCTION shaac_private.prevent_event_edit_history_mutation()
+CREATE FUNCTION shaac_private.prevent_event_edit_history_mutation()
 RETURNS trigger
 LANGUAGE plpgsql
 SECURITY DEFINER
@@ -142,7 +151,7 @@ EXECUTE FUNCTION shaac_private.prevent_event_edit_history_mutation();
 
 -- The content guard runs alphabetically after trg_00_sync_aac_event_instants,
 -- so it sees the final event_start_at/event_end_at values.
-CREATE OR REPLACE FUNCTION shaac_private.guard_terminal_event_content_edit()
+CREATE FUNCTION shaac_private.guard_terminal_event_content_edit()
 RETURNS trigger
 LANGUAGE plpgsql
 SECURITY DEFINER
@@ -238,7 +247,6 @@ ALTER FUNCTION shaac_private.guard_terminal_event_content_edit() OWNER TO postgr
 REVOKE ALL ON FUNCTION shaac_private.guard_terminal_event_content_edit()
     FROM PUBLIC, anon, authenticated, service_role;
 
-DROP TRIGGER IF EXISTS trg_10_guard_terminal_event_content ON public.aac_events;
 CREATE TRIGGER trg_10_guard_terminal_event_content
 BEFORE UPDATE OF
     description, event_date, start_time, end_time, venue, suitable_for,
@@ -251,7 +259,7 @@ EXECUTE FUNCTION shaac_private.guard_terminal_event_content_edit();
 -- Controlled 15-argument wrapper. Parameter 14 is passed unchanged to the
 -- existing 14-argument function; parameter 15 is recorded only in the
 -- independent event_edit_history audit for actual terminal-content edits.
-CREATE OR REPLACE FUNCTION public.upsert_event_v2(
+CREATE FUNCTION public.upsert_event_v2(
     p_id uuid,
     p_description text,
     p_event_date date,
