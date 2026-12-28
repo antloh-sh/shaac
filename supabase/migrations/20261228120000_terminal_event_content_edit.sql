@@ -391,7 +391,7 @@ BEGIN
             -- Normalise leading/trailing spaces, tabs and line breaks before
             -- storing the reason, while rejecting NULL and whitespace-only values.
             v_edit_reason := NULLIF(
-                btrim(COALESCE(p_edit_reason, ''), E' \\t\\n\\r\\f'),
+                btrim(COALESCE(p_edit_reason, ''), E' \t\n\r\f'),
                 ''
             );
             IF v_edit_reason IS NULL OR v_edit_reason !~ '[^[:space:]]' THEN
