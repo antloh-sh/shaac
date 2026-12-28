@@ -354,3 +354,103 @@ GRANT EXECUTE ON FUNCTION public.upsert_event(
 ) TO authenticated;
 
 GRANT SELECT, UPDATE ON TABLE public.event_registrations TO authenticated, service_role;
+
+-- Baseline test doubles for the three legacy read RPCs used by Stage 2D-A.
+-- These mirror the deployed event_registration.sql signatures and result shapes.
+CREATE FUNCTION public.get_active_events(include_past boolean DEFAULT false)
+RETURNS TABLE (
+    id uuid, description text, event_date date, start_time time, end_time time,
+    venue text, suitable_for text[], note text, max_capacity integer,
+    registered_count bigint, waitlisted_count bigint,
+    in_boundary_only boolean, registration_closes_at timestamptz
+)
+LANGUAGE plpgsql STABLE SECURITY DEFINER
+SET search_path = public, pg_catalog
+AS $
+BEGIN
+    IF NOT public.is_staff_or_admin() THEN
+        RAISE EXCEPTION 'Access denied: staff or admin role required';
+    END IF;
+    RETURN QUERY
+    SELECT e.id,e.description,e.event_date,e.start_time,e.end_time,e.venue,
+           e.suitable_for,e.note,e.max_capacity,
+           (SELECT count(*) FROM public.event_registrations er
+            WHERE er.event_id=e.id AND er.status='Registered'),
+           (SELECT count(*) FROM public.event_registrations er
+            WHERE er.event_id=e.id AND er.status='Waitlisted'),
+           e.in_boundary_only,e.registration_closes_at
+    FROM public.aac_events e
+    WHERE e.is_deleted=false
+      AND (include_past OR e.event_date >= (now() AT TIME ZONE 'Asia/Singapore')::date)
+    ORDER BY e.event_date,e.start_time;
+END;
+$;
+
+CREATE FUNCTION public.get_event_registrations(p_event_id uuid)
+RETURNS TABLE (
+    id uuid, nric text, fullname text, dateofbirth date, gender text,
+    contactnumber text, postalcode text, dietaryrequirement text, comments text,
+    status text, cancellation_reason text, outside_boundary boolean, membershipstatus text,
+    householdid text, created_at timestamptz, promoted_at timestamptz, waitlist_position bigint
+)
+LANGUAGE plpgsql STABLE SECURITY DEFINER
+SET search_path = public, pg_catalog
+AS $
+BEGIN
+    IF NOT public.is_staff_or_admin() THEN
+        RAISE EXCEPTION 'Access denied: staff or admin role required';
+    END IF;
+    RETURN QUERY
+    SELECT er.id,er.nric,er.fullname,er.dateofbirth,er.gender,er.contactnumber,
+           er.postalcode,er.dietaryrequirement,er.comments,er.status,
+           er.cancellation_reason,er.outside_boundary,er.membershipstatus,
+           er.householdid,er.created_at,er.promoted_at,
+           CASE WHEN er.status='Waitlisted'
+                THEN row_number() OVER (PARTITION BY er.status ORDER BY er.created_at) END
+    FROM public.event_registrations er
+    WHERE er.event_id=p_event_id
+    ORDER BY CASE er.status WHEN 'Registered' THEN 1 WHEN 'Waitlisted' THEN 2 ELSE 3 END,
+             er.created_at;
+END;
+$;
+
+CREATE FUNCTION public.export_event_registrations(p_event_id uuid)
+RETURNS TABLE (
+    event_description text, event_date date, registration_closes_sgt text,
+    nric text, fullname text, age_on_event_date integer,
+    gender text, contactnumber text, postalcode text, dietaryrequirement text, comments text,
+    status text, cancellation_reason text, outside_boundary boolean, membership_status text,
+    household_id text, registered_at timestamptz
+)
+LANGUAGE plpgsql STABLE SECURITY DEFINER
+SET search_path = public, pg_catalog
+AS $
+BEGIN
+    IF NOT public.is_staff_or_admin() THEN
+        RAISE EXCEPTION 'Access denied: staff or admin role required';
+    END IF;
+    RETURN QUERY
+    SELECT e.description,e.event_date,
+           to_char(e.registration_closes_at AT TIME ZONE 'Asia/Singapore','DD Mon YYYY HH24:MI'),
+           er.nric,er.fullname,
+           date_part('year',age(e.event_date::timestamp,er.dateofbirth::timestamp))::integer,
+           er.gender,er.contactnumber,er.postalcode,er.dietaryrequirement,er.comments,
+           er.status,er.cancellation_reason,er.outside_boundary,er.membershipstatus,
+           er.householdid,er.created_at
+    FROM public.event_registrations er
+    JOIN public.aac_events e ON e.id=er.event_id
+    WHERE er.event_id=p_event_id
+    ORDER BY CASE er.status WHEN 'Registered' THEN 1 WHEN 'Waitlisted' THEN 2 ELSE 3 END,
+             er.created_at;
+END;
+$;
+
+REVOKE EXECUTE ON FUNCTION public.get_active_events(boolean),
+    public.get_event_registrations(uuid),
+    public.export_event_registrations(uuid)
+FROM PUBLIC, anon, service_role;
+GRANT EXECUTE ON FUNCTION public.get_active_events(boolean),
+    public.get_event_registrations(uuid),
+    public.export_event_registrations(uuid)
+TO authenticated;
+
