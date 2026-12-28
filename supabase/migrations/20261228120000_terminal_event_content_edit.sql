@@ -129,7 +129,7 @@ $preflight$;
 -- event_change_history.reason remains owned by the original Stage 1 upsert.
 CREATE TABLE public.event_edit_history (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    edit_operation_id uuid NOT NULL UNIQUE,
+    edit_operation_id uuid NOT NULL,
     event_id uuid NOT NULL
         REFERENCES public.aac_events(id) ON DELETE RESTRICT,
     field_name text NOT NULL
