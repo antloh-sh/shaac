@@ -136,7 +136,7 @@ CREATE FUNCTION public.upsert_event(
  p_registration_closes_at timestamptz DEFAULT NULL,
  p_impact_reviewed boolean DEFAULT false, p_confirm_impact boolean DEFAULT false,
  p_change_reason text DEFAULT NULL
-) RETURNS uuid LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public AS $
+) RETURNS uuid LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public AS $$
 DECLARE v_id uuid; v_started timestamptz; v_old public.aac_events%ROWTYPE;
 BEGIN
  IF NOT public.is_admin() THEN RAISE EXCEPTION 'Access denied: admin role required'; END IF;
