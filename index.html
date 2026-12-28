@@ -9,7 +9,7 @@
     <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js" integrity="sha384-vtjasyidUo0kW94K5MXDXntzOJpQgBKXmE7e2Ga4LG0skTTLeBi97eFAXsqewJjw" crossorigin="anonymous"></script>
     <script src="auth-config.js"></script>
 
-        <link rel="stylesheet" href="css/styles.css?v=2026-12-19">
+        <link rel="stylesheet" href="css/styles.css?v=2026-12-28-2db">
 </head>
 <body>
 
@@ -61,7 +61,7 @@
         <div id="nav-tabs" class="tab-nav">
             <button id="search-tab-btn"   class="active"  onclick="switchTab('search-section')">🔍 Search</button>
             <button id="register-tab-btn" class="hidden"  onclick="switchTab('register-section')">📝 Event Registrations</button>
-            <button id="events-tab-btn"   class="hidden"  onclick="switchTab('events-section')">🎉 Events Management</button>
+            <button id="events-tab-btn"   class="hidden"  onclick="switchTab('events-section')">🎉 Events</button>
             <button id="activity-tab-btn" class="hidden"  onclick="switchTab('activity-section')">📊 Reports</button>
             <button id="admin-tab-btn"    class="hidden"  onclick="switchTab('etl-section')">⚙️ Members</button>
             <button id="etl-tab-btn"      class="hidden"  onclick="switchTab('activities-etl-section')">📥 Activities</button>
@@ -340,9 +340,21 @@
             </div>
         </div>
 
-        <!-- ── TAB: Events (admin only) ── -->
+        <!-- ── TAB: Events Management (admin + staff; creation admin-only) ── -->
         <div id="events-section" class="hidden">
             <h3>🎉 Events Management</h3>
+            <div id="events-sub-nav" class="ev-sub-nav" role="tablist" aria-label="Event management screens">
+                <button type="button" id="ev-sub-new-btn" class="ev-sub-nav-btn hidden" role="tab" aria-selected="false" aria-controls="ev-sub-new" onclick="switchEventsSubTab('ev-sub-new')">➕ New Event</button>
+                <button type="button" id="ev-sub-current-btn" class="ev-sub-nav-btn active" role="tab" aria-selected="true" aria-controls="ev-sub-current" onclick="switchEventsSubTab('ev-sub-current')">📋 Current Events</button>
+                <button type="button" id="ev-sub-past-btn" class="ev-sub-nav-btn" role="tab" aria-selected="false" aria-controls="ev-sub-past" onclick="switchEventsSubTab('ev-sub-past')">🗂️ Past Events</button>
+            </div>
+
+            <!-- ── Screen 1: New Event Creation (administrators only) ── -->
+            <div id="ev-sub-new" class="ev-mgmt-screen hidden" role="tabpanel" aria-labelledby="ev-sub-new-btn">
+                <div class="ev-screen-head">
+                    <h4>New Event Creation</h4>
+                    <p class="sub">New events are created as <strong>Draft</strong>. To edit an existing Draft or Open event, choose Edit on Current Events.</p>
+                </div>
             <div class="panel">
                 <h4 id="ev-form-title" style="margin:0 0 6px;">New event</h4>
                 <label>Description</label>
@@ -405,12 +417,52 @@
                 <button id="ev-cancel-edit-btn" class="secondary-btn hidden" onclick="resetEventForm()">Cancel edit</button>
                 <div id="ev-feedback" class="message hidden"></div>
             </div>
-
-            <div style="display:flex;align-items:center;gap:10px;margin-bottom:12px;">
-                <input type="checkbox" id="ev-show-past" style="width:auto;margin:0;cursor:pointer;" onchange="loadEventsAdmin()">
-                <label for="ev-show-past" style="margin:0;text-transform:none;letter-spacing:0;font-size:0.95rem;cursor:pointer;">Show past events</label>
+                <button type="button" class="secondary-btn" onclick="switchEventsSubTab('ev-sub-current')">← Back to Current Events</button>
             </div>
-            <div id="events-list" tabindex="-1"></div>
+
+            <!-- ── Screen 2: Current Events ── -->
+            <div id="ev-sub-current" class="ev-mgmt-screen" role="tabpanel" aria-labelledby="ev-sub-current-btn">
+                <div class="ev-screen-head">
+                    <h4>Current Events</h4>
+                    <p class="sub" id="ev-current-subtitle">Open events only.</p>
+                </div>
+                <div class="panel ev-list-controls">
+                    <label for="ev-current-search">Search title or venue</label>
+                    <input type="text" id="ev-current-search" placeholder="Search current events" maxlength="100" onkeyup="if (event.key === 'Enter') loadEventsAdmin()">
+                    <div id="ev-current-status-filter-wrap" class="hidden">
+                        <label for="ev-current-status-filter">Lifecycle status (administrators)</label>
+                        <select id="ev-current-status-filter" onchange="loadEventsAdmin()">
+                            <option value="all">Draft and Open</option>
+                            <option value="Draft">Draft only</option>
+                            <option value="Open">Open only</option>
+                        </select>
+                    </div>
+                    <div class="ev-control-btns">
+                        <button type="button" class="secondary-btn" onclick="loadEventsAdmin()">Search</button>
+                        <button type="button" id="ev-current-refresh-btn" class="secondary-btn" onclick="loadEventsAdmin()">↻ Refresh</button>
+                    </div>
+                    <div id="ev-current-feedback" class="message hidden" aria-live="polite"></div>
+                </div>
+                <div id="events-list" tabindex="-1" aria-live="polite"></div>
+            </div>
+
+            <!-- ── Screen 3: Past Events (read-only) ── -->
+            <div id="ev-sub-past" class="ev-mgmt-screen hidden" role="tabpanel" aria-labelledby="ev-sub-past-btn">
+                <div class="ev-screen-head">
+                    <h4>Past Events</h4>
+                    <p class="sub">Closed, Completed and Cancelled events. These records and their registration history are read-only.</p>
+                </div>
+                <div class="panel ev-list-controls">
+                    <label for="ev-past-search">Search title or venue</label>
+                    <input type="text" id="ev-past-search" placeholder="Search past events" maxlength="100" onkeyup="if (event.key === 'Enter') loadPastEvents()">
+                    <div class="ev-control-btns">
+                        <button type="button" class="secondary-btn" onclick="loadPastEvents()">Search</button>
+                        <button type="button" id="ev-past-refresh-btn" class="secondary-btn" onclick="loadPastEvents()">↻ Refresh</button>
+                    </div>
+                    <div id="ev-past-feedback" class="message hidden" aria-live="polite"></div>
+                </div>
+                <div id="events-past-list" tabindex="-1" aria-live="polite"></div>
+            </div>
         </div>
 
         <button onclick="signOut()" class="logout-btn">Sign Out</button>
@@ -454,3 +506,4 @@
 <script src="js/init.js?v=2026-12-19"></script>
 </body>
 </html>
+"
