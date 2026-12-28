@@ -10,14 +10,14 @@ GRANT SELECT ON public.shaac_fixture_terminal_edit_ids TO authenticated, service
 CREATE OR REPLACE FUNCTION public.fixture_fail_event_edit_history()
 RETURNS trigger
 LANGUAGE plpgsql
-AS $
+AS $fixture$
 BEGIN
   IF NEW.edit_reason = 'force rollback' THEN
     RAISE EXCEPTION 'fixture forced terminal edit audit failure';
   END IF;
   RETURN NEW;
 END;
-$;
+$fixture$;
 
 CREATE TRIGGER fixture_fail_event_edit_history
 BEFORE INSERT ON public.event_edit_history
