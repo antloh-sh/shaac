@@ -67,7 +67,7 @@ BEGIN
     IF SQLERRM NOT LIKE 'A non-blank terminal-event edit reason is required%' THEN RAISE; END IF;
   END;
   BEGIN
-    PERFORM public.upsert_event_v2(c,'Whitespace reason',d+6,'10:00','11:00','Venue',ARRAY['Adults'],NULL,10,false,NULL,false,false,NULL,'   ');
+    PERFORM public.upsert_event_v2(c,'Whitespace reason',d+6,'10:00','11:00','Venue',ARRAY['Adults'],NULL,10,false,NULL,false,false,NULL,'  ' || chr(9) || chr(10));
     RAISE EXCEPTION 'Test 5 failed: whitespace reason accepted';
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM='Test 5 failed: whitespace reason accepted' THEN RAISE; END IF;
