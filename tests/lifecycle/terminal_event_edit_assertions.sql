@@ -28,6 +28,8 @@ DECLARE
   d date := (now() AT TIME ZONE 'Asia/Singapore')::date;
   c uuid; x uuid; z uuid; o uuid; dr uuid;
   v jsonb; n bigint; old_desc text;
+  v_before_regs bigint;
+  v_lifecycle_before bigint;
 BEGIN
   PERFORM set_config('shaac.test_role','admin',false);
   PERFORM set_config('request.jwt.claim.sub','11111111-1111-4111-8111-111111111111',false);
@@ -38,8 +40,12 @@ BEGIN
   v := public.register_for_event(c,'S1234567D','Resident','1980-01-01');
   IF v->>'status' <> 'Registered' THEN RAISE EXCEPTION 'Test 18 setup failed'; END IF;
   PERFORM public.close_event(c);
+  SELECT count(*) INTO v_lifecycle_before FROM public.event_lifecycle_history WHERE event_id=c;
   PERFORM public.upsert_event_v2(c,'Closed corrected',d+6,'10:00','11:00','Venue',ARRAY['Adults'],NULL,10,false,NULL,false,false,'Stage 1 reason unchanged','Terminal edit reason separate');
-  IF (SELECT lifecycle_status FROM public.aac_events WHERE id=c) <> 'Closed' THEN RAISE EXCEPTION 'Test 1 failed'; END IF;
+  IF (SELECT lifecycle_status FROM public.aac_events WHERE id=c) <> 'Closed'
+     OR (SELECT count(*) FROM public.event_lifecycle_history WHERE event_id=c) <> v_lifecycle_before THEN
+    RAISE EXCEPTION 'Test 1/18 failed: content edit changed lifecycle status or added a lifecycle-transition audit.';
+  END IF;
 
   -- 2 Cancelled edit.
   x := public.upsert_event_v2(NULL,'Cancelled original',d+7,'10:00','11:00','Venue',ARRAY['Adults'],NULL,10,false,NULL,false,false,NULL,NULL);
