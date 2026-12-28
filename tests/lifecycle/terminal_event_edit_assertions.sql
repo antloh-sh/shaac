@@ -240,21 +240,37 @@ RESET ROLE;
 -- Verify marker and wrapper ACLs.
 DO $acl$
 BEGIN
-  IF has_table_privilege('anon','shaac_private.terminal_event_edit_marker','SELECT')
-     OR has_table_privilege('authenticated','shaac_private.terminal_event_edit_marker','SELECT')
-     OR has_table_privilege('service_role','shaac_private.terminal_event_edit_marker','INSERT')
-     OR has_table_privilege('authenticated','shaac_private.terminal_event_edit_marker','DELETE') THEN
-    RAISE EXCEPTION 'Marker ACL failure';
+  IF EXISTS (
+    SELECT 1
+    FROM unnest(ARRAY['anon','authenticated','service_role']::text[]) AS r(role_name)
+    CROSS JOIN unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER']::text[]) AS p(privilege_name)
+    WHERE has_table_privilege(r.role_name,'shaac_private.terminal_event_edit_marker',p.privilege_name)
+  ) THEN
+    RAISE EXCEPTION 'Marker ACL failure: an application role has marker-table privileges.';
   END IF;
-  IF has_table_privilege('authenticated','public.event_edit_history','INSERT')
+  IF NOT has_table_privilege('authenticated','public.event_edit_history','SELECT')
+     OR has_table_privilege('anon','public.event_edit_history','SELECT')
+     OR has_table_privilege('service_role','public.event_edit_history','SELECT')
+     OR has_table_privilege('authenticated','public.event_edit_history','INSERT')
      OR has_table_privilege('authenticated','public.event_edit_history','UPDATE')
+     OR has_table_privilege('authenticated','public.event_edit_history','DELETE')
+     OR has_table_privilege('authenticated','public.event_edit_history','TRUNCATE')
+     OR has_table_privilege('service_role','public.event_edit_history','INSERT')
+     OR has_table_privilege('service_role','public.event_edit_history','UPDATE')
      OR has_table_privilege('service_role','public.event_edit_history','DELETE')
      OR has_table_privilege('service_role','public.event_edit_history','TRUNCATE') THEN
-    RAISE EXCEPTION 'Event edit history append-only ACL failure';
+    RAISE EXCEPTION 'Event edit history ACL failure: expected admin-readable, application-write-protected audit table.';
   END IF;
-  IF has_function_privilege('anon','public.upsert_event_v2(uuid,text,date,time without time zone,time without time zone,text,text[],text,integer,boolean,timestamp with time zone,boolean,boolean,text,text)','EXECUTE')
-     OR has_function_privilege('service_role','public.upsert_event_v2(uuid,text,date,time without time zone,time without time zone,text,text[],text,integer,boolean,timestamp with time zone,boolean,boolean,text,text)','EXECUTE') THEN
-    RAISE EXCEPTION 'Wrapper ACL failure';
+  IF NOT has_function_privilege('authenticated',
+       'public.upsert_event_v2(uuid,text,date,time without time zone,time without time zone,text,text[],text,integer,boolean,timestamp with time zone,boolean,boolean,text,text)',
+       'EXECUTE')
+     OR has_function_privilege('anon',
+       'public.upsert_event_v2(uuid,text,date,time without time zone,time without time zone,text,text[],text,integer,boolean,timestamp with time zone,boolean,boolean,text,text)',
+       'EXECUTE')
+     OR has_function_privilege('service_role',
+       'public.upsert_event_v2(uuid,text,date,time without time zone,time without time zone,text,text[],text,integer,boolean,timestamp with time zone,boolean,boolean,text,text)',
+       'EXECUTE') THEN
+    RAISE EXCEPTION 'Wrapper ACL failure: only authenticated may execute the controlled RPC.';
   END IF;
 END;
 $acl$;
