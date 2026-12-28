@@ -102,7 +102,9 @@ BEGIN
   INSERT INTO shaac_private.terminal_event_edit_marker(transaction_id,backend_pid,event_id,actor_user_id,edit_operation_id,edit_reason)
   VALUES
     (txid_current()+1,pg_backend_pid(),c,auth.uid(),gen_random_uuid(),'Wrong transaction'),
-    (txid_current(),pg_backend_pid()+1,c,auth.uid(),gen_random_uuid(),'Wrong backend');
+    (txid_current(),pg_backend_pid()+1,c,auth.uid(),gen_random_uuid(),'Wrong backend'),
+    (txid_current(),pg_backend_pid(),x,auth.uid(),gen_random_uuid(),'Wrong event'),
+    (txid_current(),pg_backend_pid(),c,'22222222-2222-4222-8222-222222222222',gen_random_uuid(),'Wrong actor');
   BEGIN
     UPDATE public.aac_events SET description='Wrong marker binding' WHERE id=c;
     RAISE EXCEPTION 'Test 11 failed: mismatched marker accepted';
@@ -111,7 +113,7 @@ BEGIN
     IF SQLERRM NOT LIKE 'Terminal-event content changes require the authorised upsert_event_v2 RPC%' THEN RAISE; END IF;
   END;
   DELETE FROM shaac_private.terminal_event_edit_marker
-  WHERE event_id=c AND (transaction_id<>txid_current() OR backend_pid<>pg_backend_pid());
+  WHERE edit_reason IN ('Wrong transaction','Wrong backend','Wrong event','Wrong actor');
 
   -- 12 No-op creates no edit-history row and leaves no marker.
   SELECT count(*) INTO n FROM public.event_edit_history WHERE event_id=c;
