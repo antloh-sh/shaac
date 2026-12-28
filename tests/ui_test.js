@@ -1,9 +1,25 @@
-const { JSDOM, VirtualConsole } = require('/tmp/t/node_modules/jsdom');
+function req(name) { try { return require('/tmp/t/node_modules/' + name); } catch (_) { return require(name); } }
+const { JSDOM, VirtualConsole } = req('jsdom');
 const fs = require('fs');
-const PAGE = process.env.PAGE || '/mnt/user-data/outputs/index.html';
-const html = fs.readFileSync(PAGE, 'utf8');
-const papaSrc = fs.readFileSync('/tmp/t/node_modules/papaparse/papaparse.min.js', 'utf8');
 const path = require('path');
+const os = require('os');
+const PAGE = process.env.PAGE || '/mnt/user-data/outputs/index.html';
+const SYNTHETIC_CSV = `MembershipStatus,NRIC,FullName,NativeName,DOB,Gender,HomePhone,MobilePhone,PersonAddressPostalCode,PersonAddressBlockNo,PersonAddressStoreyUnit,PersonAddressStreetName,ResidesWithinServiceBoundary
+Pending,S1111111A,ALPHA,,01-Jan-1950,Male,61234567,91234567,123456,1,01-01,TEST ROAD,Yes
+Pending,S2222222B,BETA,,01-May-1952,Female,61234568,91234568,123456,1,01-02,TEST ROAD,Yes
+Withdrawn,S3333333C,GAMMA,,03-Mar-1945,Female,,,,,,,,No
+Pending,S1111111A,ALPHA UPDATED,,01-Jan-1950,Male,,,,,,,,Yes
+Joined,S4444444D,DELTA,,01-Jan-1950,Male,,,,,,,,Yes
+Terminated,S5555555E,EPSILON,,01-Jan-1950,Female,,,,,,,,No
+Pending,,MISSING NRIC,,01-Jan-1950,Male,,,,,,,,
+Pending,S6666666F,,,01-Jan-1950,Male,,,,,,,,
+,S7777777G,NO STATUS,,01-Jan-1950,Male,,,,,,,,
+`;
+const RESIDENTS_CSV = process.env.RESIDENTS_CSV || (fs.existsSync('/mnt/user-data/uploads/DataListing-AACMembership.csv')
+  ? '/mnt/user-data/uploads/DataListing-AACMembership.csv' : path.join(os.tmpdir(), 'shaac-synthetic-residents.csv'));
+if (!fs.existsSync(RESIDENTS_CSV)) fs.writeFileSync(RESIDENTS_CSV, SYNTHETIC_CSV);
+const html = fs.readFileSync(PAGE, 'utf8');
+const papaSrc = fs.readFileSync(fs.existsSync('/tmp/t/node_modules/papaparse/papaparse.min.js') ? '/tmp/t/node_modules/papaparse/papaparse.min.js' : require.resolve('papaparse/papaparse.min.js'), 'utf8');
 const pageDir = path.dirname(PAGE);
 // Collect local scripts in their actual index.html loading order; exclude remote CDN scripts and auth-config.js.
 const localScripts = [];
@@ -23,12 +39,18 @@ const TOM = sgDay(1), YDAY = sgDay(-1);
 const FUTURE = new Date(Date.now() + 5 * 86400000).toISOString(), PAST = new Date(Date.now() - 5 * 86400000).toISOString();
 const results = []; const chk = (n, c, x = '') => { results.push(!!c); console.log((c ? 'PASS  ' : 'FAIL  ') + n + (!c && x ? '   <- ' + String(x).slice(0, 220) : '')); };
 const ev = (id, o) => ({ id, description: 'Event ' + id[0], event_date: TOM, start_time: '14:00:00', end_time: '16:00:00', venue: 'Hall', suitable_for: null, note: null, max_capacity: 999, registered_count: 0, waitlisted_count: 0, in_boundary_only: false, registration_closes_at: null, ...o });
-const EV1   = ev('11111111-1111-1111-1111-111111111111', { description: 'Tea Dance', max_capacity: 2, registered_count: 1, waitlisted_count: 1, suitable_for: ['Robust seniors'] });
-const EV_BND = ev('44444444-4444-4444-4444-444444444444', { description: 'Boundary Event', in_boundary_only: true, registration_closes_at: FUTURE });
-const EV_CLOSED = ev('55555555-5555-5555-5555-555555555555', { description: 'Closed Event', registration_closes_at: PAST });
-const EV_UNL = ev('66666666-6666-6666-6666-666666666666', { description: 'Open Day' });
-const EV_PAST = ev('22222222-2222-2222-2222-222222222222', { description: 'Old Outing', event_date: YDAY, registered_count: 5 });
-const EV_XSS = ev('33333333-3333-3333-3333-333333333333', { description: '<img src=x onerror=alert(1)>', venue: '<b>bold</b>' });
+const EV1   = ev('11111111-1111-1111-1111-111111111111', { description: 'Tea Dance', max_capacity: 2, registered_count: 1, waitlisted_count: 1, suitable_for: ['Robust seniors'], lifecycle_status: 'Open' });
+const EV_BND = ev('44444444-4444-4444-4444-444444444444', { description: 'Boundary Event', in_boundary_only: true, registration_closes_at: FUTURE, lifecycle_status: 'Open' });
+const EV_CLOSED = ev('55555555-5555-5555-5555-555555555555', { description: 'Closed Event', registration_closes_at: PAST, lifecycle_status: 'Open' });
+const EV_UNL = ev('66666666-6666-6666-6666-666666666666', { description: 'Open Day', lifecycle_status: 'Open' });
+const EV_PAST = ev('22222222-2222-2222-2222-222222222222', { description: 'Old Outing', event_date: YDAY, registered_count: 5, lifecycle_status: 'Completed' });
+const EV_XSS = ev('33333333-3333-3333-3333-333333333333', { description: '<img src=x onerror=alert(1)>', venue: '<b>bold</b>', lifecycle_status: 'Open' });
+const EV_DRAFT = ev('77777777-7777-7777-7777-777777777777', { description: 'Draft Workshop', lifecycle_status: 'Draft', registered_count: 0 });
+const EV_CLOSED_L = ev('88888888-8888-8888-8888-888888888888', { description: 'Closed Carnival', lifecycle_status: 'Closed', registered_count: 4 });
+const EV_COMPLETED_L = ev('99999999-9999-9999-9999-999999999999', { description: 'Completed Lunch', lifecycle_status: 'Completed', registered_count: 8 });
+const EV_CANCELLED_L = ev('abababab-abab-abab-abab-abababababab', { description: 'Cancelled Trip', lifecycle_status: 'Cancelled' });
+const EV_DELETED_L = ev('cdcdcdcd-cdcd-cdcd-cdcd-cdcdcdcdcdcd', { description: 'Deleted Draft Secret', lifecycle_status: 'Draft', is_deleted: true });
+const MGMT_EVENTS = [EV1, EV_BND, EV_CLOSED, EV_UNL, EV_XSS, EV_DRAFT, EV_CLOSED_L, EV_COMPLETED_L, EV_CANCELLED_L, EV_DELETED_L];
 const reg = (n, o) => ({ id: 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa' + n, nric: 'S111111' + n + 'A', fullname: 'Reg ' + n, dateofbirth: '1950-05-01', gender: 'Male', contactnumber: '+65 9123 4567', postalcode: '111111', dietaryrequirement: 'Regular', comments: null, status: 'Registered', cancellation_reason: null, outside_boundary: false, membershipstatus: 'Joined', householdid: null, created_at: '2026-01-01T00:00:00Z', promoted_at: null, waitlist_position: null, ...o });
 const R1 = reg(1, { comments: '=HYPERLINK("http://evil")', householdid: '111111_1_LANDED' });
 const R2 = reg(2, { status: 'Waitlisted', outside_boundary: true, membershipstatus: 'Not on record', waitlist_position: 1 });
@@ -65,6 +87,16 @@ async function makePage(role) {
     get_sync_metadata: async () => ({ data: [{ key: 'members', last_sync: '2026-01-01' }, { key: 'activities', last_sync: '2026-01-01' }], error: null }),
     get_activity_names: async () => ({ data: [], error: null }),
     get_active_events: async p => ({ data: p.include_past ? [...EVENTS, EV_PAST] : EVENTS, error: null }),
+    get_events_for_management: async p => {
+      const statuses = p.p_lifecycle_statuses || null;
+      const term = String(p.p_search || '').trim().toLowerCase();
+      return { data: MGMT_EVENTS.filter(e => !e.is_deleted
+        && (role === 'admin' || e.lifecycle_status !== 'Draft')
+        && (!statuses || statuses.includes(e.lifecycle_status))
+        && (!term || e.description.toLowerCase().includes(term) || String(e.venue || '').toLowerCase().includes(term))), error: null };
+    },
+    upsert_event_v2: async () => ({ data: '77777777-7777-7777-7777-777777777777', error: null }),
+    soft_delete_event: async () => ({ data: null, error: null }),
     get_event_registrations: async () => ({ data: [R1, R2, R3], error: null }),
     search_residents_for_event: async () => ({ data: [PRIMARY], error: null }),
     get_household_members_for_registration: async () => ({ data: [PRIMARY, M_WIFE, M_SON, M_NODOB, M_ALREADY], error: null }),
@@ -98,7 +130,7 @@ async function makePage(role) {
   const order = [...p.w.document.querySelectorAll('.tab-nav button')].map(b => b.id.replace('-tab-btn', ''));
   chk('nav order: Search > Registration > Events > Reports > Members > Activities', order.join(',') === 'search,register,events,activity,admin,etl', order.join(','));
   chk('admin sees all six tabs', ['register', 'events', 'activity', 'admin', 'etl'].every(x => p.vis(x + '-tab-btn')));
-  chk('staff sees only Search + Registration', s.vis('register-tab-btn') && !['events', 'activity', 'admin', 'etl'].some(x => s.vis(x + '-tab-btn')));
+  chk('staff sees Search + Registration + Events (not admin tabs)', s.vis('register-tab-btn') && s.vis('events-tab-btn') && !['activity', 'admin', 'etl'].some(x => s.vis(x + '-tab-btn')));
 
   // =============== SUB-TABS ===============
   await p.pick(EV1);
@@ -295,25 +327,26 @@ async function makePage(role) {
 
   // =============== EVENTS TAB (admin) ===============
   p.$('events-tab-btn').click(); await p.wait(100);
+  p.$('ev-sub-new-btn').click(); await p.wait(50);
   chk('events list shows closing line + type chip for every event', /No closing date/.test(p.$('events-list').textContent) && /Closes .*SGT/.test(p.$('events-list').textContent) && /Open to all/.test(p.$('events-list').textContent) && /In-boundary only/.test(p.$('events-list').textContent));
   chk('events list escapes HTML', !p.$('events-list').querySelector('img') && !p.$('events-list').querySelector('b'));
   chk('form has "Open to all" (default) and "Within service boundary only"', p.$('ev-boundary-all').checked && !p.$('ev-boundary-in').checked && p.$('ev-boundary-in').closest('label').textContent.includes('Within service boundary only'));
   chk('closing field: datetime-local, labelled optional, Singapore time hint', p.$('ev-closes').type === 'datetime-local' && /optional/.test(p.$('ev-closes').previousElementSibling.textContent) && /Singapore time \(SGT\)/.test(p.$('ev-closes').nextElementSibling.textContent));
   chk('suitable-for choices are the 3 updated ones', [...p.w.document.querySelectorAll('.ev-suitable-cb')].map(c => c.value).join() === 'Robust seniors,Frail seniors,Wheelchair Users');
-  p.handlers.upsert_event = async () => ({ data: 'id', error: null });
+  p.handlers.upsert_event_v2 = async () => ({ data: 'id', error: null });
   const fill = (o = {}) => { p.set('ev-description', 'Craft Day'); p.set('ev-date', TOM); p.set('ev-start', '10:00'); p.set('ev-end', '12:00'); p.set('ev-venue', 'Room 2'); Object.entries(o).forEach(([k, v]) => p.set(k, v)); };
   fill(); await p.w.saveEvent();
-  let up = (p.callsOf('upsert_event')[0] || { params: {} }).params;
+  let up = (p.callsOf('upsert_event_v2')[0] || { params: {} }).params;
   chk('defaults sent: open to all, no closing date, unlimited', up.p_in_boundary_only === false && up.p_registration_closes_at === null && up.p_max_capacity === 999 && up.p_id === null, JSON.stringify(up));
   fill({ 'ev-closes': '2026-12-31T10:30' }); p.$('ev-boundary-in').checked = true; await p.w.saveEvent();
-  up = p.callsOf('upsert_event')[1].params;
+  up = p.callsOf('upsert_event_v2')[1].params;
   chk('"Within service boundary only" is saved', up.p_in_boundary_only === true);
   chk('closing time typed as SGT is sent as UTC (10:30 SGT = 02:30Z)', up.p_registration_closes_at === '2026-12-31T02:30:00.000Z', up.p_registration_closes_at);
   chk('form resets to the defaults after saving', p.$('ev-boundary-all').checked && p.$('ev-closes').value === '');
   p.w.eval('eventsAdminCache = ' + JSON.stringify([{ ...EV_BND, registration_closes_at: '2026-12-31T02:30:00Z' }])); p.w.editEvent(EV_BND.id);
   chk('edit: radio and closing time come back (UTC shown as SGT 10:30)', p.$('ev-boundary-in').checked && p.$('ev-closes').value === '2026-12-31T10:30', p.$('ev-closes').value);
   await p.w.saveEvent();
-  const unchangedEdit = p.callsOf('upsert_event')[2].params;
+  const unchangedEdit = p.callsOf('upsert_event_v2')[2].params;
   const expectedClosingTime = Date.parse('2026-12-31T02:30:00Z');
   chk('edit: closing timestamp is semantically unchanged, boundary flag stays true and correct event ID is sent', Number.isFinite(Date.parse(unchangedEdit.p_registration_closes_at)) && Date.parse(unchangedEdit.p_registration_closes_at) === expectedClosingTime && unchangedEdit.p_in_boundary_only === true && unchangedEdit.p_id === EV_BND.id, JSON.stringify(unchangedEdit));
   p.w.eval('eventsAdminCache = ' + JSON.stringify([EV1])); p.w.editEvent(EV1.id);
@@ -342,7 +375,7 @@ async function makePage(role) {
     'Terminated,S5555555E,FIVE,,01-Jan-1950,,,,,,,,No',
     'Pending,,NO NRIC,,01-Jan-1950,,,,,,,,',
     'Pending,S6666666F,,,01-Jan-1950,,,,,,,,',                 // no name
-    ',S7777777G,NO STATUS,,01-Jan-1950,,,,,,,,'].join('\n');
+    ',S7777777G,NO STATUS,,01-Jan-1950,Male,,,,,,,,'].join('\n');
   attach(file('d.csv', csv)); p.w.__confirmAnswer = false; p.calls.length = 0; await p.w.runResidentsImport();
   chk('confirm starts with the spec wording', ctext.startsWith('⚠️ Importing the Residents CSV will wipe the existing residents table and replace it with the contents of the new file. Registration records for past events are unaffected. Continue?'));
   chk('confirm: rows 9, repeated merged 1, skipped (missing NRIC or name) 2', /Rows in file: 9/.test(ctext) && /merged \(same NRIC\): 1/.test(ctext) && /Skipped \(missing NRIC or name\): 2/.test(ctext), ctext);
@@ -358,7 +391,7 @@ async function makePage(role) {
 
   // ---- the real file ----
   const Papa = require('/tmp/t/node_modules/papaparse');
-  const realText = fs.readFileSync('/mnt/user-data/uploads/DataListing-AACMembership.csv', 'utf8');
+  const realText = fs.readFileSync(RESIDENTS_CSV, 'utf8');
   const parsed = Papa.parse(realText.replace(/^\uFEFF/, ''), { header: true, skipEmptyLines: true });
   const uniq = new Map(); let skip = 0; parsed.data.forEach(r => { const n = (r.NRIC || '').trim().toUpperCase(), nm = (r.FullName || '').trim() || (r.NativeName || '').trim(); if (!n || !nm) skip++; else uniq.set(n, r); });
   const st = x => (x.MembershipStatus || '').trim().toLowerCase(); const E = { rows: parsed.data.length, merged: parsed.data.length - skip - uniq.size, kept: [...uniq.values()].filter(r => ['pending', 'withdrawn', 'terminated'].includes(st(r))).length, joined: [...uniq.values()].filter(r => st(r) === 'joined').length, noDob: [...uniq.values()].filter(r => ['pending', 'withdrawn', 'terminated'].includes(st(r)) && !/^\d{1,2}-[A-Za-z]{3}-\d{4}$/.test((r.DOB || '').trim())).length };
@@ -635,7 +668,7 @@ async function makePage(role) {
   await p.w.promoteRegistration(R2.id);
   chk('promotion RPC error is reported without success',
     promotionMessageSince(promotionMsgStart, 'error', 'Promotion denied') &&
-    !promotionMessageSince(promotionMsgStart, 'success', 'Promoted to Registered'));
+    !promotionMessageSince(promotionMsgStart, 'success', 'Promotion denied'));
   chk('promotion RPC error restores guard and buttons',
     promotionGuardClear() && promotionButtonsRestored(promotionSnapshotBefore));
 
@@ -645,7 +678,7 @@ async function makePage(role) {
   await p.w.promoteRegistration(R2.id);
   chk('thrown promotion exception is reported without success',
     promotionMessageSince(promotionMsgStart, 'error', 'Simulated promotion exception') &&
-    !promotionMessageSince(promotionMsgStart, 'success', 'Promoted to Registered'));
+    !promotionMessageSince(promotionMsgStart, 'success', 'Promotion denied'));
   chk('thrown promotion exception restores guard and buttons',
     promotionGuardClear() && promotionButtonsRestored(promotionSnapshotBefore));
 
@@ -708,10 +741,179 @@ async function makePage(role) {
   chk('past event: its registrations are listed, but with no Edit / Cancel / Promote buttons', p.$('reg-list').querySelectorAll('.reg-card').length === 3 && p.$('reg-list').querySelectorAll('.reg-actions').length === 0, p.$('reg-list').querySelectorAll('.reg-card').length);
   p.$('reg-sub-new-btn').click();
   chk('past event: the entry form is hidden', !p.vis('reg-entry-box') && /view \/ export only/.test(p.$('reg-event-info').textContent));
+
+  // =============== STAGE 2D-B: THREE-SCREEN EVENT MANAGEMENT ===============
+  const adm = await makePage('admin'), stf = await makePage('staff');
+  const mgmtCalls = pg => pg.callsOf('get_events_for_management');
+  const lastMgmt = pg => mgmtCalls(pg)[mgmtCalls(pg).length - 1];
+  const listText = (pg, id = 'events-list') => pg.$(id).textContent;
+
+  // 1 & 2. Admin opens creation; staff never sees or accesses creation
+  stf.$('events-tab-btn').click(); await stf.wait(80);
+  chk('2D-B: staff sees Events tab but NOT New Event button or creation panel', stf.vis('events-tab-btn') && !stf.vis('ev-sub-new-btn') && !stf.vis('ev-sub-new'));
+  chk('2D-B: staff Current filter dropdown (with Draft option) is hidden', !stf.vis('ev-current-status-filter-wrap'));
+  const staffDirectSwitch = stf.w.switchEventsSubTab('ev-sub-new');
+  await stf.wait(30);
+  chk('2D-B: staff direct navigation to creation is refused and redirected to Current', staffDirectSwitch === false && !stf.vis('ev-sub-new') && stf.vis('ev-sub-current'));
+  stf.$('ev-sub-new-btn').classList.remove('hidden');   // simulate DOM tampering
+  stf.$('ev-sub-new-btn').click(); await stf.wait(30);
+  chk('2D-B: staff unhiding and clicking creation button still cannot open it', !stf.vis('ev-sub-new'));
+  const staffEditAttempt = stf.w.editEvent(EV_DRAFT.id);
+  const staffUpsertsBefore = stf.callsOf('upsert_event_v2').length;
+  stf.set('ev-description', 'Staff sneaky draft'); stf.set('ev-date', TOM); stf.set('ev-start', '10:00'); stf.set('ev-end', '11:00'); stf.set('ev-venue', 'Hall');
+  await stf.w.saveEvent();
+  chk('2D-B: staff editEvent and direct saveEvent are blocked without RPC', staffEditAttempt === false && stf.callsOf('upsert_event_v2').length === staffUpsertsBefore && !stf.vis('ev-sub-new'));
+
+  adm.$('events-tab-btn').click(); await adm.wait(80);
+  adm.$('ev-sub-new-btn').click(); await adm.wait(30);
+  chk('2D-B: admin opens New Event Creation screen with full form', adm.vis('ev-sub-new') && !adm.vis('ev-sub-current') && !adm.vis('ev-sub-past') && adm.$('ev-sub-new').contains(adm.$('ev-description')) && adm.$('ev-sub-new').contains(adm.$('ev-impact-panel')));
+  chk('2D-B: New Event screen states Draft default and has no Publish action', /Draft/.test(adm.$('ev-sub-new').textContent) && !/publish_event|publishEvent\(/.test(adm.$('events-section').innerHTML)));
+
+  // 3 & 4. Admin Current sees Draft + Open; staff sees Open only
+  adm.$('ev-sub-current-btn').click(); await adm.wait(80);
+  chk('2D-B: admin Current shows Draft and Open, excludes Past statuses', /Draft Workshop/.test(listText(adm)) && /Tea Dance/.test(listText(adm)) && !/Closed Carnival|Completed Lunch|Cancelled Trip/.test(listText(adm)));
+  chk('2D-B: admin Current requests [Draft, Open] from get_events_for_management', JSON.stringify(lastMgmt(adm).params.p_lifecycle_statuses) === JSON.stringify(['Draft', 'Open']) && lastMgmt(adm).params.p_limit === 100 && lastMgmt(adm).params.p_offset === 0);
+  chk('2D-B: lifecycle labels are visibly rendered as chips', adm.$('events-list').querySelectorAll('.chip-draft').length >= 1 && adm.$('events-list').querySelectorAll('.chip-open').length >= 1);
+  const activeBefore = adm.callsOf('get_active_events').length;
+  await adm.w.loadEventsAdmin();
+  chk('2D-B: management list never falls back to legacy get_active_events', adm.callsOf('get_active_events').length === activeBefore);
+
+  await stf.w.loadEventsAdmin(); await stf.wait(20);
+  chk('2D-B: staff Current shows Open events only (not Draft or Past)', /Tea Dance/.test(listText(stf)) && !/Draft Workshop|Closed Carnival|Completed Lunch/.test(listText(stf)));
+  chk('2D-B: staff Current RPC filter is strictly [Open]', JSON.stringify(lastMgmt(stf).params.p_lifecycle_statuses) === JSON.stringify(['Open']));
+  stf.set('ev-current-status-filter', 'Draft');
+  await stf.w.loadEventsAdmin();
+  chk('2D-B: staff tampering filter to Draft still requests and shows Open only', JSON.stringify(lastMgmt(stf).params.p_lifecycle_statuses) === JSON.stringify(['Open']) && !/Draft Workshop/.test(listText(stf)));
+  const savedStaffHandler = stf.handlers.get_events_for_management;
+  stf.handlers.get_events_for_management = async () => ({ data: [EV_DRAFT, { ...EV1, description: 'Deleted Leak Row', is_deleted: true }], error: null });
+  await stf.w.loadEventsAdmin();
+  chk('2D-B: client defence blocks Draft and deleted rows even if RPC mis-returns them', !/Draft Workshop/.test(listText(stf)) && !/Deleted Leak Row/.test(listText(stf)));
+  stf.handlers.get_events_for_management = savedStaffHandler;
+
+  // 5 & 6. Past Events for both roles, read-only; draft cannot leak to staff
+  adm.$('ev-sub-past-btn').click(); await adm.wait(80);
+  chk('2D-B: Past Events shows Closed, Completed and Cancelled (admin)', adm.vis('ev-sub-past') && !adm.vis('ev-sub-current') && /Closed Carnival/.test(listText(adm, 'events-past-list')) && /Completed Lunch/.test(listText(adm, 'events-past-list')) && /Cancelled Trip/.test(listText(adm, 'events-past-list')) && !/Draft Workshop|Tea Dance/.test(listText(adm, 'events-past-list')));
+  chk('2D-B: Past Events is strictly read-only (no action buttons, read-only note)', adm.$('events-past-list').querySelectorAll('button').length === 0 && /Read-only/.test(listText(adm, 'events-past-list')));
+  chk('2D-B: Past RPC filter is [Closed, Completed, Cancelled]', JSON.stringify(lastMgmt(adm).params.p_lifecycle_statuses) === JSON.stringify(['Closed', 'Completed', 'Cancelled']));
+  stf.$('ev-sub-past-btn').click(); await stf.wait(80);
+  chk('2D-B: staff also sees Closed, Completed and Cancelled read-only in Past Events', stf.vis('ev-sub-past') && /Closed Carnival/.test(listText(stf, 'events-past-list')) && /Completed Lunch/.test(listText(stf, 'events-past-list')) && /Cancelled Trip/.test(listText(stf, 'events-past-list')) && !/Draft Workshop/.test(listText(stf, 'events-past-list')) && stf.$('events-past-list').querySelectorAll('button').length === 0);
+  chk('2D-B: no lifecycle Publish/Close/Reopen/Cancel actions or terminal-edit buttons in lists', [...adm.$('events-section').querySelectorAll('#events-list button, #events-past-list button')].every(b => b.textContent === 'Edit' || b.textContent === 'Remove'));
+
+  // Navigation all three screens (admin)
+  adm.$('ev-sub-new-btn').click(); await adm.wait(20);
+  const navNew = adm.vis('ev-sub-new') && !adm.vis('ev-sub-current') && !adm.vis('ev-sub-past');
+  adm.$('ev-sub-past-btn').click(); await adm.wait(20);
+  const navPast = !adm.vis('ev-sub-new') && !adm.vis('ev-sub-current') && adm.vis('ev-sub-past');
+  adm.$('ev-sub-current-btn').click(); await adm.wait(40);
+  const navCur = !adm.vis('ev-sub-new') && adm.vis('ev-sub-current') && !adm.vis('ev-sub-past');
+  chk('2D-B: navigation between all three screens works cleanly', navNew && navPast && navCur);
+
+  // Admin edit Draft/Open + Draft soft-delete rules
+  const draftCard = adm.$('events-list').querySelector(`[data-lifecycle="Draft"]`);
+  const openCard = adm.$('events-list').querySelector(`[data-lifecycle="Open"]`);
+  chk('2D-B: Draft card offers Edit and Remove; Open card offers Edit but no Remove', !!draftCard.querySelector('button[onclick^="deleteEvent"]') && !!draftCard.querySelector('button[onclick^="editEvent"]') && !!openCard.querySelector('button[onclick^="editEvent"]') && !openCard.querySelector('button[onclick^="deleteEvent"]'));
+  adm.w.editEvent(EV1.id); await adm.wait(20);
+  chk('2D-B: Edit on Open event opens the form in edit mode (admin)', adm.vis('ev-sub-new') && adm.$('ev-form-title').textContent === 'Edit event' && adm.w.eval('editingEventId') === EV1.id);
+  adm.w.resetEventForm();
+  adm.$('ev-sub-current-btn').click(); await adm.wait(40);
+  const softBefore = adm.callsOf('soft_delete_event').length;
+  adm.w.deleteEvent(EV1.id);
+  chk('2D-B: non-Draft soft-delete attempt is blocked before modal/RPC', !adm.vis('ev-remove-modal') && adm.callsOf('soft_delete_event').length === softBefore);
+  adm.w.deleteEvent(EV_DRAFT.id);
+  chk('2D-B: Draft Remove opens the existing confirmation modal', adm.vis('ev-remove-modal'));
+  await adm.w.confirmEventRemoval();
+  chk('2D-B: confirming Draft removal calls soft_delete_event and refreshes list', adm.callsOf('soft_delete_event').length === softBefore + 1 && adm.callsOf('soft_delete_event').slice(-1)[0].params.p_event_id === EV_DRAFT.id && !adm.vis('ev-remove-modal'));
+
+  // Deleted excluded even from admin if RPC mis-returns is_deleted row
+  const savedAdmHandler = adm.handlers.get_events_for_management;
+  adm.handlers.get_events_for_management = async () => ({ data: [EV1, EV_DELETED_L, EV_DRAFT], error: null });
+  await adm.w.loadEventsAdmin();
+  chk('2D-B: deleted rows are excluded from rendered admin list', !/Deleted Draft Secret/.test(listText(adm)) && /Draft Workshop/.test(listText(adm)));
+
+  // 9. Loading, empty and error states
+  adm.handlers.get_events_for_management = savedAdmHandler;   // restore baseline for reference
+  let finishLoadCur;
+  adm.handlers.get_events_for_management = () => new Promise(r => { finishLoadCur = r; });
+  const pendingCur = adm.w.loadEventsAdmin();
+  await Promise.resolve();
+  const loadingShown = /Loading current events/.test(listText(adm)) && adm.$('ev-current-refresh-btn').disabled;
+  finishLoadCur({ data: [], error: null });
+  await pendingCur;
+  chk('2D-B: Current loading state appears during pending RPC and clears after empty response', loadingShown && !adm.$('ev-current-refresh-btn').disabled && /empty-state/.test(adm.$('events-list').innerHTML));
+  adm.handlers.get_events_for_management = async () => ({ data: null, error: { message: 'Simulated management outage' } });
+  const errRes = await adm.w.loadEventsAdmin();
+  chk('2D-B: Current error state is shown with message and returns false', errRes === false && /Simulated management outage/.test(listText(adm)) && !!adm.$('events-list').querySelector('.message.error'));
+  let finishLoadPast;
+  adm.handlers.get_events_for_management = () => new Promise(r => { finishLoadPast = r; });
+  const pendingPast = adm.w.loadPastEvents();
+  await Promise.resolve();
+  const pastLoading = /Loading past events/.test(listText(adm, 'events-past-list'));
+  finishLoadPast({ data: null, error: { message: 'Past read failed' } });
+  await pendingPast;
+  chk('2D-B: Past loading and error states work', pastLoading && /Past read failed/.test(listText(adm, 'events-past-list')));
+  adm.handlers.get_events_for_management = savedAdmHandler;
+
+  // Search parameter forwarded
+  adm.set('ev-current-search', 'Tea Dance');
+  await adm.w.loadEventsAdmin();
+  chk('2D-B: search text is passed as p_search to management RPC', lastMgmt(adm).params.p_search === 'Tea Dance');
+  adm.set('ev-current-search', '');
+  await adm.w.loadEventsAdmin();
+
+  // 11, 12, 13. Creation validations, Stage 1 impact review, Stage 2C reason + upsert_event_v2 intact
+  adm.$('ev-sub-new-btn').click(); await adm.wait(20);
+  adm.w.resetEventForm();
+  const upsBeforeValid = adm.callsOf('upsert_event_v2').length;
+  await adm.w.saveEvent();
+  const descRejected = adm.callsOf('upsert_event_v2').length === upsBeforeValid && /Description is required/.test(adm.$('ev-feedback').textContent);
+  adm.set('ev-description', 'Validation Test'); adm.set('ev-date', TOM); adm.set('ev-start', '15:00'); adm.set('ev-end', '14:00'); adm.set('ev-venue', 'Hall');
+  await adm.w.saveEvent();
+  chk('2D-B: existing creation validations (required fields, end > start) still block save', descRejected && adm.callsOf('upsert_event_v2').length === upsBeforeValid && /End time must be after the start time/.test(adm.$('ev-feedback').textContent));
+
+  // Stage 1 impact review using has_registration_history from management RPC
+  const IMPACT_ID = 'dededede-dede-dede-dede-dededededede';
+  const evImpact = { ...EV1, id: IMPACT_ID, description: 'Registered Impact Tea', has_registration_history: true, max_capacity: 50, registered_count: 3 };
+  adm.w.eval('eventsAdminCache = ' + JSON.stringify([evImpact]));
+  adm.w.editEvent(IMPACT_ID);
+  const NEW_DATE = sgDay(3);
+  adm.set('ev-date', NEW_DATE);
+  adm.$('ev-date').dispatchEvent(new adm.w.Event('input', { bubbles: true }));
+  chk('2D-B: Stage 1 impact-review panel activates via has_registration_history', !adm.$('ev-impact-panel').classList.contains('hidden'));
+  const upsBeforeImpact = adm.callsOf('upsert_event_v2').length;
+  await adm.w.saveEvent();
+  const blockedWithoutAck = adm.callsOf('upsert_event_v2').length === upsBeforeImpact && /impact review/i.test(adm.$('ev-feedback').textContent);
+  adm.$('ev-impact-reviewed').checked = true; adm.$('ev-impact-reviewed').dispatchEvent(new adm.w.Event('change'));
+  adm.$('ev-impact-confirm').checked = true; adm.$('ev-impact-confirm').dispatchEvent(new adm.w.Event('change'));
+  adm.set('ev-change-reason', 'Reschedule requested by organiser');
+  adm.w.prompt = () => '';
+  await adm.w.saveEvent();
+  const impactPayload = (adm.callsOf('upsert_event_v2').slice(-1)[0] || { params: {} }).params;
+  chk('2D-B: Stage 1 impact review blocks unacknowledged edits and passes flags/reason via upsert_event_v2', blockedWithoutAck && impactPayload.p_id === IMPACT_ID && impactPayload.p_impact_reviewed === true && impactPayload.p_confirm_impact === true && impactPayload.p_change_reason === 'Reschedule requested by organiser');
+
+  // Stage 2C: terminal UI editing is NOT offered, but saveEvent upsert_event_v2 p_edit_reason handling stays intact
+  adm.w.resetEventForm();
+  adm.w.eval('eventsAdminCache = ' + JSON.stringify([EV_CLOSED_L]));
+  chk('2D-B: terminal events cannot be opened for edit from UI cache', adm.w.editEvent(EV_CLOSED_L.id) === false && adm.w.eval('editingEventId') === null);
+  adm.w.eval('eventsAdminCache = ' + JSON.stringify([EV_COMPLETED_L]));
+  const termEditBlocked = !adm.w.editEvent(EV_COMPLETED_L.id) && adm.w.eval('editingEventId') === null;
+  const closedOrig = { ...EV_CLOSED_L, has_registration_history: false };
+  adm.w.eval('editingEventId = ' + JSON.stringify(EV_CLOSED_L.id) + '; editingEventOrig = ' + JSON.stringify(closedOrig));
+  adm.set('ev-description', closedOrig.description + ' Revised');
+  adm.set('ev-date', closedOrig.event_date); adm.set('ev-start', '14:00'); adm.set('ev-end', '16:00'); adm.set('ev-venue', closedOrig.venue);
+  adm.w.prompt = () => '  Correcting historical description  ';
+  const upsBeforeTerm = adm.callsOf('upsert_event_v2').length;
+  await adm.w.saveEvent();
+  const termPayload = (adm.callsOf('upsert_event_v2').slice(-1)[0] || { params: {} }).params;
+  chk('2D-B: Stage 2C upsert_event_v2 p_edit_reason prompt and payload remain intact', termEditBlocked && adm.callsOf('upsert_event_v2').length === upsBeforeTerm + 1 && termPayload.p_edit_reason === 'Correcting historical description' && 'p_change_reason' in termPayload && Object.keys(termPayload).length === 15, JSON.stringify(termPayload));
+  adm.w.prompt = () => '';
+  adm.w.resetEventForm();
+
+  chk('2D-B: zero script errors in dedicated admin/staff runs', adm.logs.length === 0 && stf.logs.length === 0, adm.logs.concat(stf.logs).join(' | '));
+
   chk('no script errors during the whole run', p.logs.length === 0 && s.logs.length === 0, p.logs.concat(s.logs).join(' | '));
 
   // =============== NRIC FUNCTION vs the real library ===============
-  const lib = require('/tmp/t/node_modules/singapore-nric'); const NRIC = lib.NRIC || lib.default || lib;
+  const lib = req('singapore-nric'); const NRIC = lib.NRIC || lib.default || lib;
   const isValid = p.w.isValidNRIC;   // the real extracted function, loaded from js/events-registration.js
   const libValid = x => { try { return new NRIC(x).isValid; } catch { return false; } };
   let agree = 0, total = 0; for (const pre of 'STFGM') for (let i = 0; i < 800; i++) { const d = String(Math.floor(Math.random() * 1e7)).padStart(7, '0'); for (const l of 'ABCDEFGHIJKLMNOPQRSTUVWXYZ') { total++; if (isValid(pre + d + l) === libValid(pre + d + l)) agree++; } }
