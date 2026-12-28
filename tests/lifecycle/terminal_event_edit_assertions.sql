@@ -2,10 +2,10 @@
 -- Local-only Stage 2C acceptance assertions. Requires fixture.sql and all Stage 2B migrations.
 -- Tests are intentionally synthetic; never point tests/lifecycle/run.sh at Supabase.
 
-CREATE TEMP TABLE terminal_edit_test_ids (
+CREATE TABLE public.shaac_fixture_terminal_edit_ids (
   closed_id uuid, cancelled_id uuid, completed_id uuid, open_id uuid, draft_id uuid
 );
-GRANT SELECT ON terminal_edit_test_ids TO authenticated, service_role;
+GRANT SELECT ON public.shaac_fixture_terminal_edit_ids TO authenticated, service_role;
 
 CREATE OR REPLACE FUNCTION public.fixture_fail_event_edit_history()
 RETURNS trigger
@@ -180,7 +180,7 @@ BEGIN
     RAISE EXCEPTION 'Test 18 failed';
   END IF;
 
-  INSERT INTO terminal_edit_test_ids VALUES(c,x,z,o,dr);
+  INSERT INTO public.shaac_fixture_terminal_edit_ids VALUES(c,x,z,o,dr);
 END;
 $terminal_edit$;
 
@@ -190,7 +190,7 @@ SET ROLE authenticated;
 DO $direct_authenticated$
 DECLARE v_id uuid;
 BEGIN
-  SELECT closed_id INTO v_id FROM terminal_edit_test_ids;
+  SELECT closed_id INTO v_id FROM public.shaac_fixture_terminal_edit_ids;
   BEGIN
     UPDATE public.aac_events SET description='Authenticated bypass' WHERE id=v_id;
     RAISE EXCEPTION 'Test 7 failed: direct authenticated update accepted';
@@ -206,7 +206,7 @@ SET ROLE service_role;
 DO $direct_service_role$
 DECLARE v_id uuid;
 BEGIN
-  SELECT closed_id INTO v_id FROM terminal_edit_test_ids;
+  SELECT closed_id INTO v_id FROM public.shaac_fixture_terminal_edit_ids;
   BEGIN
     UPDATE public.aac_events SET description='Service role bypass' WHERE id=v_id;
     RAISE EXCEPTION 'Test 8 failed: direct service_role update accepted';
@@ -223,7 +223,7 @@ SET ROLE authenticated;
 DO $direct_lifecycle$
 DECLARE v_id uuid;
 BEGIN
-  SELECT closed_id INTO v_id FROM terminal_edit_test_ids;
+  SELECT closed_id INTO v_id FROM public.shaac_fixture_terminal_edit_ids;
   BEGIN
     UPDATE public.aac_events SET lifecycle_status='Open' WHERE id=v_id;
     RAISE EXCEPTION 'Test 9 failed: direct lifecycle update accepted';
@@ -243,6 +243,12 @@ BEGIN
      OR has_table_privilege('service_role','shaac_private.terminal_event_edit_marker','INSERT')
      OR has_table_privilege('authenticated','shaac_private.terminal_event_edit_marker','DELETE') THEN
     RAISE EXCEPTION 'Marker ACL failure';
+  END IF;
+  IF has_table_privilege('authenticated','public.event_edit_history','INSERT')
+     OR has_table_privilege('authenticated','public.event_edit_history','UPDATE')
+     OR has_table_privilege('service_role','public.event_edit_history','DELETE')
+     OR has_table_privilege('service_role','public.event_edit_history','TRUNCATE') THEN
+    RAISE EXCEPTION 'Event edit history append-only ACL failure';
   END IF;
   IF has_function_privilege('anon','public.upsert_event_v2(uuid,text,date,time without time zone,time without time zone,text,text[],text,integer,boolean,timestamp with time zone,boolean,boolean,text,text)','EXECUTE')
      OR has_function_privilege('service_role','public.upsert_event_v2(uuid,text,date,time without time zone,time without time zone,text,text[],text,integer,boolean,timestamp with time zone,boolean,boolean,text,text)','EXECUTE') THEN
