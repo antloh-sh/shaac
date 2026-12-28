@@ -25,7 +25,8 @@ DECLARE
     v_p3 uuid;
     v_result jsonb;
 BEGIN
-    -- Both supported cancellation source statuses use the authorised RPC.
+    -- Event creation is admin-only; create before returning to staff for registrations.
+    PERFORM set_config('shaac.test_role','admin',false);
     v_cancel_event := public.upsert_event(NULL,'status guard cancellation event',
         (now() AT TIME ZONE 'Asia/Singapore')::date+6,'10:00','11:00',
         'Fixture venue',NULL,NULL,1,false,NULL,false,false,NULL);
@@ -69,7 +70,8 @@ BEGIN
         RAISE EXCEPTION 'Re-registration after cancellation did not create a distinct row.';
     END IF;
 
-    -- Promotion must obey both capacity and FIFO/earliest-waitlisted selection.
+    -- Event creation is admin-only; create before returning to staff for registrations.
+    PERFORM set_config('shaac.test_role','admin',false);
     v_promotion_event := public.upsert_event(NULL,'status guard promotion event',
         (now() AT TIME ZONE 'Asia/Singapore')::date+7,'10:00','11:00',
         'Fixture venue',NULL,NULL,1,false,NULL,false,false,NULL);
