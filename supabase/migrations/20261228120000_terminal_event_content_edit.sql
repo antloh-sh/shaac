@@ -357,9 +357,12 @@ BEGIN
 
         IF v_existing.lifecycle_status IN ('Closed','Completed','Cancelled')
            AND v_content_changed THEN
-            v_edit_reason := regexp_replace(
-                COALESCE(p_edit_reason, ''),
-                '^[[:space:]]+|[[:space:]]+
+            v_edit_reason := p_edit_reason;
+            IF COALESCE(v_edit_reason, '') !~ '[^[:space:]]' THEN
+                RAISE EXCEPTION 'A non-blank terminal-event edit reason is required.';
+            END IF;
+
+
             INSERT INTO shaac_private.terminal_event_edit_marker (
                 transaction_id, backend_pid, event_id, actor_user_id,
                 edit_operation_id, edit_reason
