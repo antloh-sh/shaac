@@ -138,6 +138,10 @@ CREATE FUNCTION public.upsert_event(
  p_change_reason text DEFAULT NULL
 ) RETURNS uuid LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public AS $$
 DECLARE v_id uuid; v_started timestamptz; v_old public.aac_events%ROWTYPE;
+ v_new_description text := btrim(p_description);
+ v_new_venue text := btrim(p_venue);
+ v_new_note text := NULLIF(btrim(coalesce(p_note,'')), '');
+ v_new_boundary boolean := coalesce(p_in_boundary_only,false);
 BEGIN
  IF NOT public.is_admin() THEN RAISE EXCEPTION 'Access denied: admin role required'; END IF;
  IF p_id IS NULL THEN
@@ -147,8 +151,19 @@ BEGIN
      coalesce(p_max_capacity,999),coalesce(p_in_boundary_only,false),p_registration_closes_at)
    RETURNING id INTO v_id;
  ELSE
-   SELECT * INTO v_old FROM public.aac_events WHERE id=p_id FOR UPDATE;
+   PERFORM 1 FROM public.aac_events WHERE id=p_id AND is_deleted=false;
    IF NOT FOUND THEN RAISE EXCEPTION 'Event not found'; END IF;
+   PERFORM pg_advisory_xact_lock(hashtextextended('event_registration:' || p_id::text, 0));
+   SELECT * INTO v_old FROM public.aac_events WHERE id=p_id AND is_deleted=false FOR UPDATE;
+   IF NOT FOUND THEN RAISE EXCEPTION 'Event not found'; END IF;
+   IF ROW(v_old.description,v_old.event_date,v_old.start_time,v_old.end_time,v_old.venue,
+          v_old.suitable_for,v_old.note,v_old.max_capacity,v_old.in_boundary_only,
+          v_old.registration_closes_at)
+      IS NOT DISTINCT FROM
+      ROW(v_new_description,p_event_date,p_start_time,p_end_time,v_new_venue,
+          p_suitable_for,v_new_note,p_max_capacity,v_new_boundary,p_registration_closes_at) THEN
+     RETURN p_id;
+   END IF;
    v_started := v_old.registration_started_at;
    IF v_started IS NOT NULL AND
       (p_event_date IS DISTINCT FROM (SELECT event_date FROM public.aac_events WHERE id=p_id)
@@ -163,19 +178,19 @@ BEGIN
        AND NOT p_confirm_impact THEN RAISE EXCEPTION 'Impact confirmation required'; END IF;
      IF NULLIF(btrim(p_change_reason),'') IS NULL THEN RAISE EXCEPTION 'Change reason required'; END IF;
    END IF;
-   IF v_old.description IS DISTINCT FROM p_description THEN
+   IF v_old.description IS DISTINCT FROM v_new_description THEN
      INSERT INTO public.event_change_history(
        event_id,change_operation_id,field_name,old_value,new_value,reason,changed_by
      ) VALUES (
        p_id,gen_random_uuid(),'description',to_jsonb(v_old.description),
-       to_jsonb(p_description),coalesce(nullif(btrim(p_change_reason),''),'Fixture default event change'),auth.uid()
+       to_jsonb(v_new_description),coalesce(nullif(btrim(p_change_reason),''),'Fixture default event change'),auth.uid()
      );
    END IF;
    INSERT INTO public.shaac_fixture_upsert_calls(event_id,change_reason)
    VALUES(p_id,p_change_reason);
-   UPDATE public.aac_events SET description=p_description,event_date=p_event_date,
-     start_time=p_start_time,end_time=p_end_time,venue=p_venue,suitable_for=p_suitable_for,
-     note=p_note,max_capacity=p_max_capacity,in_boundary_only=p_in_boundary_only,
+   UPDATE public.aac_events SET description=v_new_description,event_date=p_event_date,
+     start_time=p_start_time,end_time=p_end_time,venue=v_new_venue,suitable_for=p_suitable_for,
+     note=v_new_note,max_capacity=p_max_capacity,in_boundary_only=v_new_boundary,
      registration_closes_at=p_registration_closes_at WHERE id=p_id;
    v_id:=p_id;
  END IF;
