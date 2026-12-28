@@ -152,3 +152,24 @@
         .error   { background: #fee2e2; color: #ef4444; }
         .success { background: #dcfce7; color: #16a34a; }
         .logout-btn { background: var(--danger) !important; color: white; margin-top: 30px; }
+
+        /* ── Stage 2D-B: Mobile-first Event Management screens ── */
+        .ev-sub-nav { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+        .ev-sub-nav-btn { flex: 1 1 28%; min-width: 0; min-height: 54px; margin-top: 0; padding: 12px 8px; font-size: 0.95rem; line-height: 1.25; background: #e2e8f0; color: #475569; }
+        .ev-sub-nav-btn.active { background: #ec4899; color: #fff; }
+        .ev-mgmt-screen { min-width: 0; }
+        .ev-mgmt-screen > .ev-screen-head h4 { margin: 4px 0 2px; font-size: 1.15rem; color: #1e293b; }
+        .ev-screen-head .sub { margin-bottom: 12px; overflow-wrap: anywhere; }
+        #events-section input, #events-section select, #events-section textarea, #events-section button { max-width: 100%; }
+        #events-section .reg-card { overflow-wrap: anywhere; }
+        .ev-card-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; flex-wrap: wrap; }
+        .ev-card-title { font-size: 1.05rem; font-weight: 700; color: #1e293b; overflow-wrap: anywhere; flex: 1 1 140px; min-width: 0; }
+        .chip-draft     { background: #e2e8f0; color: #334155; }
+        .chip-open      { background: #dcfce7; color: #166534; }
+        .chip-closed    { background: #fef3c7; color: #92400e; }
+        .chip-completed { background: #dbeafe; color: #1e40af; }
+        .ev-card-actions .reg-actions button { flex: 1 1 120px; min-height: 46px; font-size: 0.95rem; padding: 10px 14px; }
+        .ev-readonly-note { margin-top: 8px; font-size: 0.82rem; color: #64748b; font-weight: 600; }
+        .ev-control-btns { display: flex; gap: 8px; flex-wrap: wrap; }
+        .ev-control-btns button { flex: 1 1 120px; min-height: 48px; margin-top: 6px; background: #e2e8f0; color: #334155; border: 1px solid #cbd5e1; }
+        .ev-mgmt-screen .message { overflow-wrap: anywhere; }

@@ -51,7 +51,10 @@ function switchTab(viewId) {
 
     // refresh live data whenever these tabs are opened
     if (viewId === 'register-section') loadRegistrationEvents();
-    if (viewId === 'events-section')   loadEventsAdmin();
+    if (viewId === 'events-section') {
+        if (typeof openEventsManagement === 'function') openEventsManagement();
+        else loadEventsAdmin();
+    }
 }
 
 function switchReportsSubTab(subTabId) {
@@ -96,7 +99,7 @@ function updateDropLabel(inputId, labelId) {
         residentsFileDisplay:  'Tap to select DataListing-AACMembership CSV'
     };
     document.getElementById(labelId).innerText = f ? f.name : (fallbacks[labelId] || 'Tap to select a file');
-    document.getElementById(inputId).closest('.drop-zone').classList.toggle('selected', !!f);
+    document.getElementById(labelId).closest('.drop-zone').classList.toggle('selected', !!f);
 }
 
 let passwordVisibilityTimer = null;

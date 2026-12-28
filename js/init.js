@@ -119,17 +119,18 @@ async function proceedToMainApp(userId) {
             // Staff and admins can register people for events
             if (currentUserRole === 'admin' || currentUserRole === 'staff') {
                 document.getElementById('register-tab-btn').classList.remove('hidden');
+                document.getElementById('events-tab-btn').classList.remove('hidden');
             }
             // Admin-only tabs
             if (currentUserRole === 'admin') {
                 document.getElementById('activity-tab-btn').classList.remove('hidden');
                 document.getElementById('admin-tab-btn').classList.remove('hidden');
                 document.getElementById('etl-tab-btn').classList.remove('hidden');
-                document.getElementById('events-tab-btn').classList.remove('hidden');
                 await loadReports();
                 await loadActivityNames();
             }
         }
+        if (typeof applyEventsRoleAccess === 'function') applyEventsRoleAccess();
     } catch (err) {
         console.error("Error during post-login initialization:", err);
         showMsg("Some features may not have loaded correctly. Try refreshing the page.", "error");
