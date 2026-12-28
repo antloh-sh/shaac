@@ -11,6 +11,8 @@ psql "$URL" -v ON_ERROR_STOP=1 -f "$ROOT/supabase/migrations/20261225090000_even
 psql "$URL" -v ON_ERROR_STOP=1 -f "$ROOT/supabase/migrations/20261225100000_registration_status_update_guard.sql"
 psql "$URL" -v ON_ERROR_STOP=1 -f "$ROOT/tests/lifecycle/assertions.sql"
 psql "$URL" -v ON_ERROR_STOP=1 -f "$ROOT/tests/lifecycle/registration_status_assertions.sql"
+psql "$URL" -v ON_ERROR_STOP=1 -f "$ROOT/supabase/migrations/20261228120000_terminal_event_content_edit.sql"
+psql "$URL" -v ON_ERROR_STOP=1 -f "$ROOT/tests/lifecycle/terminal_event_edit_assertions.sql"
 psql "$URL" -v ON_ERROR_STOP=1 -f "$ROOT/tests/lifecycle/advanced_assertions.sql"
 "$ROOT/tests/lifecycle/concurrency.sh"
 echo "PASS: local schema-contract assertions and separate-session concurrency test completed."
