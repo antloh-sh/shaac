@@ -289,6 +289,17 @@ BEGIN
     RAISE EXCEPTION 'Event edit history ACL failure: expected admin-readable, application-write-protected audit table.';
   END IF;
   IF NOT has_function_privilege('authenticated',
+       'public.upsert_event(uuid,text,date,time without time zone,time without time zone,text,text[],text,integer,boolean,timestamp with time zone,boolean,boolean,text)',
+       'EXECUTE')
+     OR has_function_privilege('anon',
+       'public.upsert_event(uuid,text,date,time without time zone,time without time zone,text,text[],text,integer,boolean,timestamp with time zone,boolean,boolean,text)',
+       'EXECUTE')
+     OR has_function_privilege('service_role',
+       'public.upsert_event(uuid,text,date,time without time zone,time without time zone,text,text[],text,integer,boolean,timestamp with time zone,boolean,boolean,text)',
+       'EXECUTE') THEN
+    RAISE EXCEPTION 'Stage 1 upsert ACL failure: existing grants were not preserved.';
+  END IF;
+  IF NOT has_function_privilege('authenticated',
        'public.upsert_event_v2(uuid,text,date,time without time zone,time without time zone,text,text[],text,integer,boolean,timestamp with time zone,boolean,boolean,text,text)',
        'EXECUTE')
      OR has_function_privilege('anon',
