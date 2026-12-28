@@ -187,8 +187,9 @@ SET search_path = pg_catalog
 AS $$
 BEGIN
     RAISE EXCEPTION 'event_edit_history is append-only.';
+    RETURN NULL;
 END;
-$$;
+$;
 
 ALTER FUNCTION shaac_private.prevent_event_edit_history_mutation() OWNER TO postgres;
 REVOKE ALL ON FUNCTION shaac_private.prevent_event_edit_history_mutation()
