@@ -1354,6 +1354,44 @@
         }
 
         const suitable = [...document.querySelectorAll('.ev-suitable-cb')].filter(cb => cb.checked).map(cb => cb.value);
+
+        // get_active_events() deliberately retains its existing return contract
+        // and does not expose lifecycle_status. Ask for the separate terminal
+        // edit reason on actual edits; the database requires it only when the
+        // locked, current row is Closed, Completed or Cancelled.
+        let editReason = null;
+        if (editingEventId && editingEventOrig) {
+            const normaliseTime = value => String(value || '').slice(0, 5);
+            const normaliseText = value => String(value || '');
+            const normaliseTimestamp = value => {
+                if (value === null || value === undefined || value === '') return null;
+                const parsed = Date.parse(value);
+                return Number.isNaN(parsed) ? String(value) : parsed;
+            };
+            const originalSuitable = [...(editingEventOrig.suitable_for || [])].sort();
+            const proposedSuitable = [...suitable].sort();
+            const hasContentChange =
+                description !== editingEventOrig.description ||
+                date !== editingEventOrig.event_date ||
+                normaliseTime(start) !== normaliseTime(editingEventOrig.start_time) ||
+                normaliseTime(end) !== normaliseTime(editingEventOrig.end_time) ||
+                venue !== editingEventOrig.venue ||
+                JSON.stringify(proposedSuitable) !== JSON.stringify(originalSuitable) ||
+                normaliseText(note) !== normaliseText(editingEventOrig.note) ||
+                Number(capacity) !== Number(editingEventOrig.max_capacity) ||
+                !!inBoundaryOnly !== !!editingEventOrig.in_boundary_only ||
+                normaliseTimestamp(closesIso) !== normaliseTimestamp(editingEventOrig.registration_closes_at);
+
+            if (hasContentChange) {
+                const enteredReason = window.prompt(
+                    'Terminal-event edit reason: enter a reason if this event is Closed, Completed or Cancelled. For other events, you may leave this blank.',
+                    ''
+                );
+                if (enteredReason === null) return;
+                editReason = enteredReason.trim() || null;
+            }
+        }
+
         const btn = document.getElementById('ev-save-btn');
         btn.disabled = true;
         try {
@@ -1365,9 +1403,10 @@
                 p_registration_closes_at: closesIso,
                 p_impact_reviewed: impactReviewed,
                 p_confirm_impact: confirmImpact,
-                p_change_reason: changeReason
+                p_change_reason: changeReason,
+                p_edit_reason: editReason
             };
-            const { error } = await supabaseClient.rpc('upsert_event', payload);
+            const { error } = await supabaseClient.rpc('upsert_event_v2', payload);
             if (error) throw error;
             const wasEdit = !!editingEventId;
             resetEventForm();
