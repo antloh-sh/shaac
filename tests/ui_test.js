@@ -767,7 +767,7 @@ async function makePage(role) {
   adm.$('events-tab-btn').click(); await adm.wait(80);
   adm.$('ev-sub-new-btn').click(); await adm.wait(30);
   chk('2D-B: admin opens New Event Creation screen with full form', adm.vis('ev-sub-new') && !adm.vis('ev-sub-current') && !adm.vis('ev-sub-past') && adm.$('ev-sub-new').contains(adm.$('ev-description')) && adm.$('ev-sub-new').contains(adm.$('ev-impact-panel')));
-  chk('2D-B: New Event screen states Draft default and has no Publish action', /Draft/.test(adm.$('ev-sub-new').textContent) && !/publish_event|publishEvent\(/.test(adm.$('events-section').innerHTML)));
+  chk('2D-B: New Event screen states Draft default and has no Publish action', /Draft/.test(adm.$('ev-sub-new').textContent) && !/publish_event|publishEvent\(/.test(adm.$('events-section').innerHTML));
 
   // 3 & 4. Admin Current sees Draft + Open; staff sees Open only
   adm.$('ev-sub-current-btn').click(); await adm.wait(80);
