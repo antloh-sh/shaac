@@ -388,12 +388,15 @@ BEGIN
 
         IF v_existing.lifecycle_status IN ('Closed','Completed','Cancelled')
            AND v_content_changed THEN
-            -- Normalise all leading/trailing whitespace before storing the
-            -- reason, while rejecting NULL, empty and whitespace-only values.
+            -- Normalise leading/trailing spaces, tabs and line breaks before
+            -- storing the reason, while rejecting NULL and whitespace-only values.
             v_edit_reason := NULLIF(
-                regexp_replace(
-                    COALESCE(p_edit_reason, ''),
-                    '^[[:space:]]+|[[:space:]]+
+                btrim(COALESCE(p_edit_reason, ''), E' \\t\\n\\r\\f'),
+                ''
+            );
+            IF v_edit_reason IS NULL OR v_edit_reason !~ '[^[:space:]]' THEN
+                RAISE EXCEPTION 'A non-blank terminal-event edit reason is required.';
+            END IF;
 
             v_edit_operation_id := gen_random_uuid();
             INSERT INTO shaac_private.terminal_event_edit_marker (
