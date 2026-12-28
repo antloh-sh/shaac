@@ -43,7 +43,7 @@ BEGIN
   IF v->>'status' <> 'Registered' THEN RAISE EXCEPTION 'Test 18 setup failed'; END IF;
   PERFORM public.close_event(c);
   SELECT count(*) INTO v_lifecycle_before FROM public.event_lifecycle_history WHERE event_id=c;
-  PERFORM public.upsert_event_v2(c,'Closed corrected',d+6,'10:00','11:00','Venue corrected',ARRAY['Adults'],NULL,10,false,NULL,false,true,'Stage 1 reason unchanged','Terminal edit reason separate');
+  PERFORM public.upsert_event_v2(c,'Closed corrected',d+6,'10:00','11:00','Venue corrected',ARRAY['Adults'],NULL,10,false,NULL,false,true,'Stage 1 reason unchanged',' ' || chr(9) || 'Terminal edit reason separate' || chr(10) || ' ');
   IF (SELECT lifecycle_status FROM public.aac_events WHERE id=c) <> 'Closed'
      OR (SELECT count(*) FROM public.event_lifecycle_history WHERE event_id=c) <> v_lifecycle_before THEN
     RAISE EXCEPTION 'Test 1/18 failed: content edit changed lifecycle status or added a lifecycle-transition audit.';
