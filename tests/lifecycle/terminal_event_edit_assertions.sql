@@ -180,8 +180,20 @@ BEGIN
   END IF;
 
   -- 17 The two reasons remain independently auditable.
-  IF NOT EXISTS(SELECT 1 FROM public.event_change_history WHERE event_id=c AND field_name='description' AND reason='Stage 1 reason unchanged')
-     OR NOT EXISTS(SELECT 1 FROM public.event_edit_history WHERE event_id=c AND edit_reason='Terminal edit reason separate' AND field_name='description') THEN
+  IF NOT EXISTS(
+       SELECT 1 FROM public.event_change_history
+       WHERE event_id=c AND field_name='description'
+         AND reason='Stage 1 reason unchanged'
+         AND old_value=to_jsonb('Closed original'::text)
+         AND new_value=to_jsonb('Closed corrected'::text)
+     )
+     OR NOT EXISTS(
+       SELECT 1 FROM public.event_edit_history
+       WHERE event_id=c AND edit_reason='Terminal edit reason separate'
+         AND field_name='description'
+         AND old_value=to_jsonb('Closed original'::text)
+         AND new_value=to_jsonb('Closed corrected'::text)
+     ) THEN
     RAISE EXCEPTION 'Test 17 failed';
   END IF;
 
