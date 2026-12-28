@@ -2,7 +2,10 @@
 set -euo pipefail
 : "${SHAAC_TEST_DATABASE_URL:?Set SHAAC_TEST_DATABASE_URL to a local shaac_lifecycle_test_* database}"
 URL="$SHAAC_TEST_DATABASE_URL"
-case "$URL" in postgresql://*@localhost/*|postgresql://*@127.0.0.1/*) ;; *) echo "Refusing non-local database URL" >&2; exit 2;; esac
+if [[ ! "$URL" =~ ^postgresql://[^/@]+@(localhost|127\.0\.0\.1)(:[0-9]+)?/ ]]; then
+  echo "Refusing non-local database URL" >&2
+  exit 2
+fi
 DB="${URL%%\?*}"; DB="${DB##*/}"
 case "$DB" in shaac_lifecycle_test_*) ;; *) echo "Database name must begin shaac_lifecycle_test_" >&2; exit 2;; esac
 EVENT=22222222-2222-4222-8222-222222222222
