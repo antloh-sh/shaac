@@ -28,8 +28,8 @@ DECLARE
   d date := (now() AT TIME ZONE 'Asia/Singapore')::date;
   c uuid; x uuid; z uuid; o uuid; dr uuid;
   v jsonb; n bigint; old_desc text;
-  v_before_regs bigint;
   v_lifecycle_before bigint;
+  v_change_history_count bigint;
 BEGIN
   PERFORM set_config('shaac.test_role','admin',false);
   PERFORM set_config('request.jwt.claim.sub','11111111-1111-4111-8111-111111111111',false);
@@ -121,18 +121,21 @@ BEGIN
   DELETE FROM shaac_private.terminal_event_edit_marker
   WHERE edit_reason IN ('Wrong transaction','Wrong backend','Wrong event','Wrong actor');
 
-  -- 12 No-op creates no edit-history row and leaves no marker.
+  -- 12 No-op creates no field-level or terminal-edit audit row and leaves no marker.
   SELECT count(*) INTO n FROM public.event_edit_history WHERE event_id=c;
+  SELECT count(*) INTO v_change_history_count FROM public.event_change_history WHERE event_id=c;
   PERFORM public.upsert_event_v2(c,'Closed corrected',d+6,'10:00','11:00','Venue',ARRAY['Adults'],NULL,10,false,NULL,false,false,NULL,NULL);
   IF (SELECT count(*) FROM public.event_edit_history WHERE event_id=c)<>n
+     OR (SELECT count(*) FROM public.event_change_history WHERE event_id=c)<>v_change_history_count
      OR EXISTS(SELECT 1 FROM shaac_private.terminal_event_edit_marker WHERE event_id=c) THEN
     RAISE EXCEPTION 'Test 12 failed';
   END IF;
 
   -- 13 A failure after marker creation/consumption rolls back content,
-  -- the separate audit row and the marker in the same transaction.
+  -- both audit streams and the marker in the same transaction.
   SELECT description INTO old_desc FROM public.aac_events WHERE id=c;
   SELECT count(*) INTO n FROM public.event_edit_history WHERE event_id=c;
+  SELECT count(*) INTO v_change_history_count FROM public.event_change_history WHERE event_id=c;
   BEGIN
     PERFORM public.upsert_event_v2(c,'Rollback must preserve old content',d+6,'10:00','11:00','Venue',ARRAY['Adults'],NULL,10,false,NULL,false,false,NULL,'force rollback');
     RAISE EXCEPTION 'Test 13 failed: forced audit failure did not abort the edit';
@@ -142,6 +145,7 @@ BEGIN
   END;
   IF (SELECT description FROM public.aac_events WHERE id=c) IS DISTINCT FROM old_desc
      OR (SELECT count(*) FROM public.event_edit_history WHERE event_id=c) <> n
+     OR (SELECT count(*) FROM public.event_change_history WHERE event_id=c) <> v_change_history_count
      OR EXISTS (SELECT 1 FROM shaac_private.terminal_event_edit_marker WHERE event_id=c) THEN
     RAISE EXCEPTION 'Test 13 failed: rollback did not restore content/audit/marker state';
   END IF;
