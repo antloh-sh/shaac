@@ -331,8 +331,14 @@ BEGIN
     END IF;
 
     IF p_id IS NOT NULL THEN
-        -- Lock and re-read before inspecting lifecycle status or content. The
-        -- lock remains held while the original upsert is called below.
+        -- Match the existing upsert_event lock order: take the shared
+        -- event-registration advisory lock first, then lock and re-read the row.
+        -- This avoids row-lock/advisory-lock inversion against concurrent
+        -- calls to the original 14-argument RPC and registration operations.
+        PERFORM pg_advisory_xact_lock(
+            hashtextextended('event_registration:' || p_id::text, 0)
+        );
+
         PERFORM 1
         FROM public.aac_events e
         WHERE e.id = p_id
@@ -362,9 +368,10 @@ BEGIN
                 v_existing.registration_closes_at,
                 v_existing.event_start_at, v_existing.event_end_at
             ) IS DISTINCT FROM ROW(
-                p_description, p_event_date, p_start_time, p_end_time,
-                p_venue, p_suitable_for, p_note,
-                COALESCE(p_max_capacity, 999),
+                btrim(p_description), p_event_date, p_start_time, p_end_time,
+                btrim(p_venue), p_suitable_for,
+                NULLIF(btrim(COALESCE(p_note, '')), ''),
+                p_max_capacity,
                 COALESCE(p_in_boundary_only, false),
                 p_registration_closes_at,
                 (p_event_date + p_start_time) AT TIME ZONE 'Asia/Singapore',
