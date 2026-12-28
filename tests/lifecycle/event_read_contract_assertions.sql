@@ -344,7 +344,7 @@ BEGIN
        OR NOT has_table_privilege('service_role','public.aac_events','UPDATE')
        OR has_table_privilege('anon','public.aac_events','SELECT')
        OR has_table_privilege('anon','public.aac_events','UPDATE')
-       OR has_table_privilege('authenticated','public.event_registrations','SELECT')
+       OR NOT has_table_privilege('authenticated','public.event_registrations','SELECT')
        OR NOT has_table_privilege('authenticated','public.event_registrations','UPDATE')
        OR NOT has_table_privilege('service_role','public.event_registrations','SELECT')
        OR NOT has_table_privilege('service_role','public.event_registrations','UPDATE')
