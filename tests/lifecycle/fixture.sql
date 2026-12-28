@@ -147,8 +147,8 @@ BEGIN
  IF p_id IS NULL THEN
    INSERT INTO public.aac_events(description,event_date,start_time,end_time,venue,suitable_for,note,
      max_capacity,in_boundary_only,registration_closes_at)
-   VALUES(p_description,p_event_date,p_start_time,p_end_time,p_venue,p_suitable_for,p_note,
-     coalesce(p_max_capacity,999),coalesce(p_in_boundary_only,false),p_registration_closes_at)
+   VALUES(v_new_description,p_event_date,p_start_time,p_end_time,v_new_venue,p_suitable_for,v_new_note,
+     p_max_capacity,v_new_boundary,p_registration_closes_at)
    RETURNING id INTO v_id;
  ELSE
    PERFORM 1 FROM public.aac_events WHERE id=p_id AND is_deleted=false;
