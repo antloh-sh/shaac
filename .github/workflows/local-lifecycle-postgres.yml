@@ -87,6 +87,34 @@ jobs:
           fi
           exit "$result"
 
+      - name: Execute Stage 2D-A event read-contract migration
+        id: stage2da_migration
+        run: |
+          set +e
+          psql "$SHAAC_TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f supabase/migrations/20261228160000_event_read_contracts.sql
+          result=$?
+          if [ "$result" -eq 0 ]; then
+            echo "### Stage 2D-A SQL migration: PASS" >> "$GITHUB_STEP_SUMMARY"
+            echo "The Stage 2D-A migration executed only against the isolated local PostgreSQL service." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "### Stage 2D-A SQL migration: FAIL (exit $result)" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$result"
+
+      - name: Run Stage 2D-A event read-contract assertions
+        id: stage2da_acceptance
+        run: |
+          set +e
+          psql "$SHAAC_TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f tests/lifecycle/event_read_contract_assertions.sql
+          result=$?
+          if [ "$result" -eq 0 ]; then
+            echo "### Stage 2D-A event read-contract assertions: PASS" >> "$GITHUB_STEP_SUMMARY"
+            echo "All numbered Stage 2D-A visibility, eligibility, compatibility and ACL assertions completed." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "### Stage 2D-A event read-contract assertions: FAIL (exit $result)" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$result"
+
       - name: Run remaining lifecycle regression checks
         run: |
           set -euo pipefail
