@@ -362,79 +362,13 @@ BEGIN
                 RAISE EXCEPTION 'A non-blank terminal-event edit reason is required.';
             END IF;
 
-
-            INSERT INTO shaac_private.terminal_event_edit_marker (
-                transaction_id, backend_pid, event_id, actor_user_id,
-                edit_operation_id, edit_reason
-            ) VALUES (
-                txid_current(), pg_backend_pid(), p_id, v_actor,
-                v_edit_operation_id, v_edit_reason
-            );
-        END IF;
-    END IF;
-
-    -- Preserve all Stage 1 validation, locking, impact-review, confirmation
-    -- and field-level audit behaviour. Do not alter p_change_reason.
-    v_result := public.upsert_event(
-        p_id, p_description, p_event_date, p_start_time, p_end_time,
-        p_venue, p_suitable_for, p_note, p_max_capacity,
-        p_in_boundary_only, p_registration_closes_at,
-        p_impact_reviewed, p_confirm_impact, p_change_reason
-    );
-
-    -- Defensive cleanup for a no-op/early-return path. A failed call rolls the
-    -- marker back with the surrounding transaction.
-    IF v_edit_operation_id IS NOT NULL THEN
-        DELETE FROM shaac_private.terminal_event_edit_marker
-        WHERE transaction_id = txid_current()
-          AND backend_pid = pg_backend_pid()
-          AND event_id = p_id
-          AND actor_user_id = v_actor
-          AND edit_operation_id = v_edit_operation_id;
-    END IF;
-
-    RETURN v_result;
-END;
-$$;
-
-ALTER FUNCTION public.upsert_event_v2(
-    uuid,text,date,time without time zone,time without time zone,text,text[],text,
-    integer,boolean,timestamp with time zone,boolean,boolean,text,text
-) OWNER TO postgres;
-
-REVOKE ALL ON FUNCTION public.upsert_event_v2(
-    uuid,text,date,time without time zone,time without time zone,text,text[],text,
-    integer,boolean,timestamp with time zone,boolean,boolean,text,text
-) FROM PUBLIC, anon, authenticated, service_role;
-GRANT EXECUTE ON FUNCTION public.upsert_event_v2(
-    uuid,text,date,time without time zone,time without time zone,text,text[],text,
-    integer,boolean,timestamp with time zone,boolean,boolean,text,text
-) TO authenticated;
-
-COMMENT ON FUNCTION public.upsert_event_v2(
-    uuid,text,date,time without time zone,time without time zone,text,text[],text,
-    integer,boolean,timestamp with time zone,boolean,boolean,text,text
-) IS 'Controlled event upsert. Preserves the Stage 1 p_change_reason and separately audits p_edit_reason for actual terminal-event content edits.';
-
-COMMENT ON TABLE public.event_edit_history IS
-    'Append-only audit of authorised content edits to Closed, Completed and Cancelled events. Separate from lifecycle-transition history and event_change_history.';
-
-COMMIT;
-,
-                '',
-                'g'
-            );
-            IF v_edit_reason = '' THEN
-                RAISE EXCEPTION 'A non-blank terminal-event edit reason is required.';
-            END IF;
-
             v_edit_operation_id := gen_random_uuid();
             INSERT INTO shaac_private.terminal_event_edit_marker (
                 transaction_id, backend_pid, event_id, actor_user_id,
                 edit_operation_id, edit_reason
             ) VALUES (
                 txid_current(), pg_backend_pid(), p_id, v_actor,
-                v_edit_operation_id, btrim(p_edit_reason)
+                v_edit_operation_id, v_edit_reason
             );
         END IF;
     END IF;
