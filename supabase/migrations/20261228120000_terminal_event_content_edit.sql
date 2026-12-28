@@ -17,6 +17,7 @@ DECLARE
     v_upsert_secdef boolean;
     v_upsert_config text[];
     v_upsert_result text;
+    v_upsert_definition text;
 BEGIN
     IF to_regclass('public.aac_events') IS NULL
        OR to_regclass('public.event_change_history') IS NULL
@@ -53,20 +54,25 @@ BEGIN
     END IF;
 
     SELECT pg_get_userbyid(p.proowner), p.prosecdef, p.proconfig,
-           pg_get_function_result(p.oid)
-    INTO v_upsert_owner, v_upsert_secdef, v_upsert_config, v_upsert_result
+           pg_get_function_result(p.oid), pg_get_functiondef(p.oid)
+    INTO v_upsert_owner, v_upsert_secdef, v_upsert_config,
+         v_upsert_result, v_upsert_definition
     FROM pg_proc p
     WHERE p.oid = v_upsert_oid;
 
     IF v_upsert_owner IS DISTINCT FROM 'postgres'
        OR v_upsert_secdef IS DISTINCT FROM true
        OR v_upsert_result IS DISTINCT FROM 'uuid'
+       OR position(
+           'pg_advisory_xact_lock(hashtextextended(''event_registration:'' || p_id::text, 0))'
+           IN v_upsert_definition
+       ) = 0
        OR NOT EXISTS (
            SELECT 1
            FROM unnest(COALESCE(v_upsert_config, ARRAY[]::text[])) AS c(setting)
            WHERE replace(c.setting, ' ', '') = 'search_path=pg_catalog,public'
        ) THEN
-        RAISE EXCEPTION 'Stage 2C preflight failed: the existing upsert_event owner, SECURITY DEFINER setting, result type or search_path differs from the approved baseline.';
+        RAISE EXCEPTION 'Stage 2C preflight failed: the existing upsert_event owner, SECURITY DEFINER setting, result type, search_path or shared event advisory-lock contract differs from the approved baseline.';
     END IF;
 
     IF NOT has_function_privilege('authenticated', v_upsert_oid, 'EXECUTE')
