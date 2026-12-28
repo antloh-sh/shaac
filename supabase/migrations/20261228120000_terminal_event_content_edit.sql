@@ -67,6 +67,8 @@ BEGIN
            'pg_advisory_xact_lock(hashtextextended(''event_registration:'' || p_id::text, 0))'
            IN v_upsert_definition
        ) = 0
+       OR position('pg_advisory_xact_lock' IN v_upsert_definition)
+          > position('FOR UPDATE' IN v_upsert_definition)
        OR NOT EXISTS (
            SELECT 1
            FROM unnest(COALESCE(v_upsert_config, ARRAY[]::text[])) AS c(setting)
