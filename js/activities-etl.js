@@ -19,23 +19,74 @@ function validateFileExt(file, expectedExts) {
 
 // FIX #2: date parsing — returns null on failure instead of original string
 function formatToISODate(str) {
-    if (!str) return null;
-    // Handle DD-Mon-YYYY format
-    const match = str.match(/^(\d{1,2})-(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)-(\d{4})/i);
-    if (match) {
-        const months = { jan:"01", feb:"02", mar:"03", apr:"04", may:"05", jun:"06", jul:"07", aug:"08", sep:"09", oct:"10", nov:"11", dec:"12" };
-        return `${match[3]}-${months[match[2].toLowerCase()]}-${match[1].padStart(2,"0")}`;
+    if (str === null || str === undefined) return null;
+
+    function isValidCalendarDate(year, month, day) {
+        if (!Number.isInteger(year) || !Number.isInteger(month) || !Number.isInteger(day)) return false;
+        if (year < 1 || month < 1 || month > 12 || day < 1) return false;
+        const leap = (year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0));
+        const daysInMonth = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+        return day <= daysInMonth[month - 1];
     }
-    // Handle Excel serial numbers (numeric strings)
-    if (/^\d+$/.test(String(str).trim())) {
-        const excelEpoch = new Date(1899, 11, 30);
-        const d = new Date(excelEpoch.getTime() + Number(str) * 86400000);
-        if (!isNaN(d)) return d.toISOString().split('T')[0];
+
+    function formatParts(year, month, day) {
+        return `${String(year).padStart(4, "0")}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
     }
-    // Handle YYYY-MM-DD or other JS-parseable formats
-    const d = new Date(str);
-    if (!isNaN(d)) return d.toISOString().split('T')[0];
-    return null; // unparseable
+
+    // The existing attendance data is a date-only string. Accept only the
+    // explicitly supported formats below; ambiguous or timestamped values are
+    // rejected instead of being interpreted by the runtime locale.
+    if (typeof str === "string") {
+        // Match the complete DD-Mon-YYYY value.
+        const ddMonMatch = str.match(/^(\d{1,2})-(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)-(\d{4})$/i);
+        if (ddMonMatch) {
+            const months = { jan:1, feb:2, mar:3, apr:4, may:5, jun:6, jul:7, aug:8, sep:9, oct:10, nov:11, dec:12 };
+            const day = Number(ddMonMatch[1]);
+            const month = months[ddMonMatch[2].toLowerCase()];
+            const year = Number(ddMonMatch[3]);
+            if (!isValidCalendarDate(year, month, day)) return null;
+            return formatParts(year, month, day);
+        }
+
+        // Match and validate the complete YYYY-MM-DD value.
+        const isoMatch = str.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+        if (isoMatch) {
+            const year = Number(isoMatch[1]);
+            const month = Number(isoMatch[2]);
+            const day = Number(isoMatch[3]);
+            if (!isValidCalendarDate(year, month, day)) return null;
+            return formatParts(year, month, day);
+        }
+    }
+
+    // Excel 1900 date system serial 1 represents 1900-01-01, so serial N is
+    // N-1 days after 1899-12-31. Serial 60 is Excel's fictitious
+    // 1900-02-29 and is unsupported because it has no real calendar date.
+    // Serial 2958465 is 9999-12-31. Serial 0, negative, fractional,
+    // non-finite, serial 60, and values above 2958465 are rejected.
+    let serial = null;
+    if (typeof str === "number") {
+        serial = str;
+    } else if (typeof str === "string" && /^\d+$/.test(str.trim())) {
+        serial = Number(str.trim());
+    }
+    if (serial !== null &&
+        Number.isFinite(serial) &&
+        Number.isInteger(serial) &&
+        serial >= 1 &&
+        serial !== 60 &&
+        serial <= 2958465) {
+        const excelEpochMs = Date.UTC(1899, 11, 31);
+        const offset = serial >= 61 ? serial - 1 : serial;
+        const date = new Date(excelEpochMs + offset * 86400000);
+        const year = date.getUTCFullYear();
+        const month = date.getUTCMonth() + 1;
+        const day = date.getUTCDate();
+        if (!isNaN(date.getTime()) && isValidCalendarDate(year, month, day)) {
+            return formatParts(year, month, day);
+        }
+    }
+    return null;
 }
 
 // FIX #4: sanitise age to integer or null
@@ -237,3 +288,4 @@ async function runActivityETL() {
         btn.innerText = "Transform & Sync";
     }
 }
+
