@@ -89,17 +89,12 @@ function parseAndTransform(file, setup) {
 						// database layer (one bad row blocking everyone else's sync).
 						// Skip just that row instead.
 						if (k === 'DateOfBirth') {
-							if (v === '') {
+							const dob = parseDobToISO(v);
+							if (!dob) {
 								skippedBadDOB++;
 								skipRow = true;
-							} else if (v.includes('-')) {
-								const d = new Date(v);
-								if (!isNaN(d)) {
-									v = d.toISOString().split('T')[0];
-								} else {
-									skippedBadDOB++;
-									skipRow = true;
-								}
+							} else {
+								v = dob;
 							}
 						}
 
